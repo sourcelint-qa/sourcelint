@@ -1,0 +1,134 @@
+"""End-to-end tests for fixture scanning, rule registry, report generation and CLI."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from sourcelint.cli import main
+from sourcelint.models import Severity
+from sourcelint.report import AUDIT_FOOTER, DISCLAIMER
+from sourcelint.rules import RULES
+from sourcelint.scanner import scan
+
+from generate_fixtures import generate_fixtures
+
+
+def test_rules_registry_complete() -> None:
+    expected = {
+        "SL-PRNG-001",
+        "SL-PRNG-002",
+        "SL-DUP-001",
+        "SL-DUP-002",
+        "SL-STAT-001",
+        "SL-STAT-002",
+        "SL-STAT-003",
+        "SL-STAT-004",
+        "SL-EXCEL-001",
+        "SL-EXCEL-002",
+    }
+    assert set(RULES.keys()) == expected
+    for rid, spec in RULES.items():
+        assert spec.rule_id == rid
+        assert spec.default_severity in (Severity.HIGH, Severity.WARN, Severity.INFO)
+        assert spec.title and spec.rationale and spec.recommended_action
+
+
+def test_end_to_end_fixtures_catch_all_planted_anomalies(tmp_path: Path) -> None:
+    fixtures_dir = tmp_path / "fixtures"
+    generate_fixtures(fixtures_dir)
+
+    result = scan(fixtures_dir)
+    # Corrupt workbook recorded as warning, zero crashes
+    assert any("corrupt.xlsx" in w for w in result.warnings)
+    assert "experiment_A.xlsx" in result.files
+    assert "experiment_B.csv" in result.files
+    assert "clean.csv" in result.files
+
+    rules = {f.rule_id for f in result.findings}
+    expected_rules = {
+        "SL-PRNG-001",
+        "SL-PRNG-002",
+        "SL-DUP-001",
+        "SL-DUP-002",
+        "SL-STAT-001",
+        "SL-STAT-002",
+        "SL-STAT-003",
+        "SL-EXCEL-001",
+        "SL-EXCEL-002",
+    }
+    assert expected_rules.issubset(rules)
+
+    # Every emitted rule ID must exist in the centralized RULES registry
+    assert rules.issubset(RULES.keys())
+
+    # Verify clean.csv produces zero HIGH/WARN findings
+    clean_serious = [
+        f for f in result.findings
+        if f.location.file == "clean.csv" and f.severity is not Severity.INFO
+    ]
+    assert clean_serious == []
+
+
+def test_cli_reports_redaction_and_exit_codes(tmp_path: Path) -> None:
+    fixtures_dir = tmp_path / "fixtures"
+    generate_fixtures(fixtures_dir)
+
+    md_path = tmp_path / "report.md"
+    html_path = tmp_path / "report.html"
+    json_path = tmp_path / "report.json"
+
+    rc = main([
+        "scan",
+        str(fixtures_dir),
+        "--out", str(md_path),
+        "--html", str(html_path),
+        "--json", str(json_path),
+        "--quiet",
+    ])
+    assert rc == 0
+
+    md_text = md_path.read_text(encoding="utf-8")
+    html_text = html_path.read_text(encoding="utf-8")
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+
+    # Disclaimer, Rule Summary table, standardized columns, and subtle footer present
+    assert DISCLAIMER in md_text
+    assert "## Rule Summary" in md_text
+    assert "| Rule ID | Rule | HIGH | WARN | INFO | Total |" in md_text
+    assert "| Rule ID | Severity | File -> Sheet -> Column/Range | Summary | Recommended Action |" in md_text
+    assert "`[SL-EXCEL-001]`" in md_text
+    assert "`[SL-DUP-002]`" in md_text
+    assert AUDIT_FOOTER in md_text
+
+    assert DISCLAIMER in html_text
+    assert "<h2>Rule Summary</h2>" in html_text
+    assert "<footer>" in html_text
+
+    # Redacted by default: raw evidence omitted from Markdown, marked redacted in JSON
+    assert "redacted" in md_text.lower()
+    assert "**Values:**" not in md_text
+    summary_finding = next(f for f in data["findings"] if f["rule_id"] == "SL-STAT-002")
+    assert isinstance(summary_finding["evidence"], str) and "redacted" in summary_finding["evidence"]
+    assert "SL-DUP-002" in data["rule_summary"]
+
+    # Opt-in --show-values reveals evidence and --no-footer omits footer
+    md_shown = tmp_path / "shown.md"
+    rc_fail = main([
+        "scan",
+        str(fixtures_dir),
+        "--out", str(md_shown),
+        "--show-values",
+        "--no-footer",
+        "--fail-on", "high",
+        "--quiet",
+    ])
+    assert rc_fail == 1
+    shown_text = md_shown.read_text(encoding="utf-8")
+    assert "**Values:**" in shown_text
+    assert AUDIT_FOOTER not in shown_text
+
+
+def test_cli_missing_path_returns_2(tmp_path: Path) -> None:
+    rc = main(["scan", str(tmp_path / "nope"), "--quiet"])
+    assert rc == 2
