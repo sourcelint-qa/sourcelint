@@ -18,6 +18,7 @@
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#quickstart">Quickstart</a>
+        <a href="./scan.html">Browser Scanner</a>
         <a href="#rules">Rulebook</a>
         <a href="#report-preview">Sample Report</a>
         <a href="#expert-review">Expert Review</a>
@@ -37,7 +38,10 @@
         </p>
 
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/sourcelint-qa/sourcelint" target="_blank" rel="noopener noreferrer">
+          <a class="btn btn-primary" href="./scan.html">
+            Try In-Browser Scanner (Beta)
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/sourcelint-qa/sourcelint" target="_blank" rel="noopener noreferrer">
             View on GitHub
           </a>
           <a class="btn btn-secondary" href="#expert-review">
@@ -77,13 +81,14 @@
           </div>
           <pre id="quickstart-cmd" data-copy-text="pip install sourcelint
 sourcelint scan ./source_data --out report.md --html report.html"><span class="code-prompt">$ </span>pip install sourcelint
+<span class="code-comment"># or: pip install git+https://github.com/sourcelint-qa/sourcelint.git</span>
 <span class="code-prompt">$ </span>sourcelint scan ./source_data --out report.md --html report.html</pre>
         </div>
 
         <p class="roadmap-note">
-          <strong>Roadmap:</strong> An in-browser, zero-upload <strong>Pyodide (WebAssembly)</strong>
-          scanner is planned so PIs and lab managers can drag-and-drop Source Data workbooks
-          locally in the browser without installing Python—still with zero server uploads.
+          <strong>No Python installed?</strong>
+          <a href="./scan.html"><strong>Try In-Browser Scanner (Beta) &rarr;</strong></a>
+          Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.
         </p>
       </div>
     </section>
@@ -207,11 +212,11 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
             <div class="summary-strip">
               <div class="summary-tile">
                 <div class="summary-tile-label">HIGH</div>
-                <div class="summary-tile-val" style="color:#b91c1c;">1</div>
+                <div class="summary-tile-val" style="color:#b91c1c;">3</div>
               </div>
               <div class="summary-tile">
                 <div class="summary-tile-label">WARN</div>
-                <div class="summary-tile-val" style="color:#b45309;">2</div>
+                <div class="summary-tile-val" style="color:#b45309;">0</div>
               </div>
               <div class="summary-tile">
                 <div class="summary-tile-label">INFO</div>
@@ -244,16 +249,16 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
                   </tr>
                   <tr>
                     <td><span class="rule-id">[SL-DUP-002]</span></td>
-                    <td><span class="pill pill-warn">WARN</span></td>
+                    <td><span class="pill pill-high">HIGH</span></td>
                     <td><code>Fig2_SourceData.xlsx &rarr; Panel_b &rarr; D (Cohort_B) &rarr; rows 2-13</code></td>
-                    <td>12 consecutive values differ from <code>Panel_a &rarr; B (Control) &rarr; rows 2-13</code> by a constant offset <span class="redacted-tag">offset redacted</span>.</td>
+                    <td>12 consecutive values differ from <code>Panel_a &rarr; B (Control) &rarr; rows 2-13</code> by a constant offset <span class="redacted-tag">[redacted]</span>.</td>
                     <td>Confirm whether this is an intentional baseline-adjusted column or an accidental copy-shift between groups.</td>
                   </tr>
                   <tr>
                     <td><span class="rule-id">[SL-EXCEL-001]</span></td>
-                    <td><span class="pill pill-warn">WARN</span></td>
+                    <td><span class="pill pill-high">HIGH</span></td>
                     <td><code>Fig2_SourceData.xlsx &rarr; Panel_c &rarr; E (Normalized) &rarr; row 7</code></td>
-                    <td>Column has 11 formula cells but 1 hardcoded numeric value at row 7 <span class="redacted-tag">value redacted</span>.</td>
+                    <td>Column has 11 formula cells but 1 hardcoded numeric value at row 7 (<span class="redacted-tag">[redacted]</span>).</td>
                     <td>Inspect cell <code>E7</code> in Excel to confirm whether the formula was unintentionally overwritten.</td>
                   </tr>
                 </tbody>
@@ -308,10 +313,13 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
             </p>
             <a
               class="btn btn-primary"
-              href="mailto:audit@sourcelint.org?subject=SourceLint%20Pre-Submission%20QA%20Review%20Inquiry"
+              href="mailto:review@sourcelint.com?subject=SourceLint%20Pre-submission%20Review%20Inquiry"
             >
               Contact for Expert Review
             </a>
+            <p class="audit-response-note">
+              Typical response within 24–48 hours · Optional mutual NDA available before reviewing flagged summaries.
+            </p>
             <p class="audit-scope-note">
               <strong>Scope note:</strong> Deliverable is an internal Pre-submission QA Audit Log
               (rule version, timestamps, and human review notes). It is an independent quality check

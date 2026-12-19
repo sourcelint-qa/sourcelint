@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SourceLint Browser Scanner — 100% Local WebAssembly QA</title>
+  <meta name="description" content="In-browser, zero-upload Pyodide WebAssembly scanner for academic Source Data (Excel/CSV). All checks run locally in your browser; no file data ever leaves your device.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <img src="./favicon.svg" alt="" width="24" height="24">
+        <span>SourceLint</span>
+        <span class="brand-version">v0.2</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./index.html">Home</a>
+        <a href="./index.html#rules">Rulebook</a>
+        <a href="./scan.html" aria-current="page" class="nav-active">Browser Scanner</a>
+        <a href="./index.html#expert-review">Expert Review</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="scanner-hero">
+      <div class="container">
+        <span class="hero-eyebrow">In-Browser WebAssembly Scanner (Beta)</span>
+        <h1>Local Source Data Scanner</h1>
+        <p class="hero-sub">
+          Drag and drop Excel or CSV Source Data files below. All parsing and <code>SL-*</code>
+          rule checks run inside your browser via Pyodide WebAssembly—<strong>zero file bytes ever
+          leave your device</strong>.
+        </p>
+
+        <div class="disclaimer-box">
+          <strong>Disclaimer:</strong> Pre-submission QA tool only. Flags indicate statistical or
+          structural anomalies requiring human review, <strong>NOT</strong> proof of misconduct or fabrication.
+        </div>
+
+        <!-- Engine status bar -->
+        <div class="engine-bar" role="status" aria-live="polite">
+          <div class="engine-status-wrap">
+            <span id="engine-dot" class="status-dot status-idle" aria-hidden="true"></span>
+            <span id="engine-status">Engine not loaded yet — click &ldquo;Load Scanner Engine&rdquo; or drop files to initialize locally.</span>
+          </div>
+          <button id="load-engine-btn" class="btn btn-secondary btn-sm" type="button">
+            Load Scanner Engine
+          </button>
+        </div>
+
+        <!-- Dropzone -->
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop Source Data files here or click to choose files">
+          <input
+            id="file-input"
+            type="file"
+            multiple
+            accept=".xlsx,.xlsm,.xls,.csv,.tsv"
+            hidden
+          >
+          <div class="dropzone-title">Drop Source Data files here</div>
+          <p class="dropzone-sub">
+            Supports <code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>,
+            and <code>.tsv</code> (single or multiple files)
+          </p>
+          <button id="browse-btn" class="btn btn-primary btn-sm" type="button">
+            Choose Files
+          </button>
+        </div>
+
+        <!-- Selected files + controls -->
+        <div id="controls-panel" class="controls-panel" hidden>
+          <div class="controls-header">
+            <h3>Selected Files (<span id="file-count">0</span>)</h3>
+            <button id="clear-btn" class="btn btn-ghost btn-sm" type="button">
+              Clear All Data
+            </button>
+          </div>
+
+          <ul id="file-list" class="file-list" aria-label="Selected files"></ul>
+
+          <div class="scan-actions">
+            <label class="checkbox-label">
+              <input id="redact-toggle" type="checkbox" checked>
+              <span>Redact raw values in report <em>(recommended)</em></span>
+            </label>
+            <button id="run-scan-btn" class="btn btn-primary" type="button">
+              Run Local Scan
+            </button>
+          </div>
+        </div>
+
+        <!-- Error / notice banner -->
+        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+        <!-- Scan Report Output -->
+        <section id="report-section" class="report-section" aria-label="Scan results" hidden>
+          <div class="report-frame">
+            <div class="report-chrome">
+              <span>SourceLint Local Scan Report</span>
+              <span id="report-timing">100% in-browser · zero upload</span>
+            </div>
+            <div class="report-body">
+              <div class="disclaimer-box">
+                <strong>Disclaimer:</strong> Pre-submission QA tool only. Flags indicate statistical or
+                structural anomalies requiring human review, <strong>NOT</strong> proof of misconduct or fabrication.
+              </div>
+
+              <div class="download-bar">
+                <div id="report-meta" class="report-meta-inline"></div>
+                <div class="download-btns">
+                  <button id="dl-md-btn" class="btn btn-secondary btn-sm" type="button">Download Markdown (.md)</button>
+                  <button id="dl-html-btn" class="btn btn-secondary btn-sm" type="button">Download HTML (.html)</button>
+                  <button id="dl-json-btn" class="btn btn-secondary btn-sm" type="button">Download JSON (.json)</button>
+                </div>
+              </div>
+
+              <div class="summary-strip">
+                <div class="summary-tile">
+                  <div class="summary-tile-label">HIGH</div>
+                  <div id="kpi-high" class="summary-tile-val" style="color:#b91c1c;">0</div>
+                </div>
+                <div class="summary-tile">
+                  <div class="summary-tile-label">WARN</div>
+                  <div id="kpi-warn" class="summary-tile-val" style="color:#b45309;">0</div>
+                </div>
+                <div class="summary-tile">
+                  <div class="summary-tile-label">INFO</div>
+                  <div id="kpi-info" class="summary-tile-val" style="color:#475569;">0</div>
+                </div>
+                <div class="summary-tile">
+                  <div class="summary-tile-label">Clean Files</div>
+                  <div id="kpi-clean" class="summary-tile-val" style="color:#047857;">0 / 0</div>
+                </div>
+              </div>
+
+              <div id="findings-container"></div>
+              <div id="clean-files-container"></div>
+              <div id="warnings-container"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>SourceLint</strong> · Licensed under <strong>AGPL-3.0</strong> ·
+        100% client-side execution via Pyodide WebAssembly — zero file uploads, zero tracking.
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/sourcelint-qa/sourcelint" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="./index.html">Home</a>
+        <a href="./index.html#quickstart">CLI Quickstart</a>
+        <a href="./index.html#expert-review">Expert Review</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./scan.js" defer></script>
+</body>
+</html>

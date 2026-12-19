@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,14 +8,14 @@ version = "0.2.0"
 description = "Offline, zero-LLM pre-submission QA for manuscript Source Data (Excel/CSV)."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "AGPL-3.0-or-later" }
-authors = [{ name = "SourceLint contributors" }]
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "SourceLint Maintainer", email = "review@sourcelint.com" }]
 keywords = ["research integrity", "reproducibility", "source data", "GRIM", "QA", "offline"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering",
@@ -29,6 +29,11 @@ dependencies = [
 [project.optional-dependencies]
 xls = ["xlrd>=2.0"]
 dev = ["pytest>=7", "xlrd>=2.0"]
+
+[project.urls]
+Homepage = "https://github.com/sourcelint-qa/sourcelint"
+Repository = "https://github.com/sourcelint-qa/sourcelint"
+Issues = "https://github.com/sourcelint-qa/sourcelint/issues"
 
 [project.scripts]
 sourcelint = "sourcelint.cli:main"
