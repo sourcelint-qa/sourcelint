@@ -23,7 +23,7 @@
       "hero.eyebrow": "Pre-submission Source Data Linter",
       "hero.title": "SourceLint — Pre-submission QA for Academic Source Data",
       "hero.sub": "100% offline, zero-LLM, open-source checks for placeholders, PRNG sequences, copy-shifted duplicates, and Excel anomalies. Your data never leaves your machine.",
-      "hero.cta.scanner": "Try In-Browser Scanner (Beta)",
+      "hero.cta.scanner": "Try In-Browser Scanner (Local)",
       "hero.cta.github": "View on GitHub",
       "hero.cta.review": "Request Expert Review",
       "badge.license": "AGPL-3.0 Open Source",
@@ -37,7 +37,7 @@
       "qs.terminal": "Terminal (Python 3.9+)",
       "qs.copy": "Copy",
       "qs.copied": "Copied",
-      "qs.wasm_note": "<strong>No Python installed?</strong> <a href=\"./scan.html\"><strong>Try In-Browser Scanner (Beta) &rarr;</strong></a> Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.",
+      "qs.wasm_note": "<strong>No Python installed?</strong> <a href=\"./scan.html\"><strong>Try In-Browser Scanner (Local) &rarr;</strong></a> Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.",
 
       // Rulebook (index)
       "rules.title": "What It Checks (<code>SL-*</code> Rulebook)",
@@ -111,7 +111,7 @@
       "footer.cli": "CLI Quickstart",
 
       // Scanner page (scan.html & scan.js)
-      "scan.eyebrow": "In-Browser WebAssembly Scanner (Beta)",
+      "scan.eyebrow": "In-Browser WebAssembly Scanner (Local)",
       "scan.title": "Local Source Data Scanner",
       "scan.sub": "Drag and drop Excel or CSV Source Data files below. All parsing and <code>SL-*</code> rule checks run inside your browser via Pyodide WebAssembly—<strong>zero file bytes ever leave your device</strong>.",
       "scan.engine.idle": "Engine not loaded yet — click \"Load Scanner Engine\" or drop files to initialize locally.",
@@ -183,7 +183,7 @@
       "qs.terminal": "终端（Python 3.9+）",
       "qs.copy": "复制",
       "qs.copied": "已复制",
-      "qs.wasm_note": "<strong>本地没有安装 Python？</strong> <a href=\"./scan.html\"><strong>直接使用浏览器扫描器（Beta）&rarr;</strong></a> 基于 Pyodide WebAssembly 在浏览器本地运行，文件绝不上传至任何服务器。",
+      "qs.wasm_note": "<strong>本地没有安装 Python？</strong> <a href=\"./scan.html\"><strong>直接使用浏览器扫描器（本地运行）&rarr;</strong></a> 基于 Pyodide WebAssembly 在浏览器本地运行，文件绝不上传至任何服务器。",
 
       // Rulebook (index)
       "rules.title": "检测规则一览（<code>SL-*</code> 规则库）",
@@ -257,7 +257,7 @@
       "footer.cli": "命令行快速开始",
 
       // Scanner page (scan.html & scan.js)
-      "scan.eyebrow": "浏览器端 WebAssembly 扫描器（Beta）",
+      "scan.eyebrow": "浏览器端 WebAssembly 扫描器（本地运行）",
       "scan.title": "本地 Source Data 扫描器",
       "scan.sub": "将 Excel 或 CSV 格式的 Source Data 文件拖放到下方即可检测。所有文件解析与 <code>SL-*</code> 规则运算均通过 Pyodide WebAssembly 在您的浏览器本地执行——<strong>零字节数据离开您的设备</strong>。",
       "scan.engine.idle": "本地引擎尚未加载 — 点击“加载扫描引擎”或直接拖入文件即可自动初始化。",
@@ -306,6 +306,14 @@
       if (q === "zh" || q === "en") return q;
       var saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved === "zh" || saved === "en") return saved;
+      var langs = Array.isArray(navigator.languages) && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language || ""];
+      for (var i = 0; i < langs.length; i++) {
+        var code = String(langs[i] || "").toLowerCase();
+        if (code.indexOf("zh") === 0) return "zh";
+        if (code.indexOf("en") === 0) return "en";
+      }
     } catch (_err) {
       // Ignore storage/URL errors
     }
