@@ -9,6 +9,10 @@
   var PYODIDE_SCRIPT = PYODIDE_INDEX + "pyodide.js";
   var SUPPORTED_EXTS = [".xlsx", ".xlsm", ".xls", ".csv", ".tsv"];
 
+  function tr(key, vars) {
+    return window.SourceLintI18n ? window.SourceLintI18n.t(key, vars) : key;
+  }
+
   // DOM references
   var engineDot = document.getElementById("engine-dot");
   var engineStatus = document.getElementById("engine-status");
@@ -42,8 +46,13 @@
   var selectedFiles = new Map(); // safeName -> File
   var pyodideInstance = null;
   var engineLoadingPromise = null;
+  var engineStatusKey = "scan.engine.idle";
+  var engineStatusVars = null;
+  var engineBtnKey = "scan.engine.btn";
   var lastReports = null; // { markdown, html, json }
+  var lastPayload = null;
   var hasCachedResult = false;
+  var isScanning = false;
 
   // Python bridge executed inside Pyodide WebAssembly
   var PYTHON_BRIDGE = [
@@ -108,9 +117,17 @@
     "    shutil.rmtree('/tmp/sourcelint_scan', ignore_errors=True)",
   ].join("\n");
 
-  function setStatus(state, message) {
+  function setStatus(state, key, vars) {
     engineDot.className = "status-dot status-" + state;
-    engineStatus.textContent = message;
+    engineStatusKey = key;
+    engineStatusVars = vars || null;
+    engineStatus.textContent = tr(key, vars);
+  }
+
+  function setEngineBtn(key, disabled) {
+    engineBtnKey = key;
+    loadEngineBtn.textContent = tr(key);
+    loadEngineBtn.disabled = disabled;
   }
 
   function showError(msg) {
@@ -169,7 +186,7 @@
       s.setAttribute("data-pyodide", "true");
       s.onload = resolve;
       s.onerror = function () {
-        reject(new Error("Failed to load Pyodide runtime from CDN. Check your network connection."));
+        reject(new Error("Failed to load Pyodide runtime from CDN."));
       };
       document.head.appendChild(s);
     });
@@ -181,18 +198,17 @@
 
     engineLoadingPromise = (async function () {
       showError("");
-      loadEngineBtn.disabled = true;
-      loadEngineBtn.textContent = "Loading...";
-      setStatus("loading", "Loading Python engine locally (Pyodide WebAssembly)...");
+      setEngineBtn("scan.engine.loading_btn", true);
+      setStatus("loading", "scan.engine.loading_wasm");
 
       try {
         await loadScriptOnce(PYODIDE_SCRIPT);
         var pyodide = await window.loadPyodide({ indexURL: PYODIDE_INDEX });
 
-        setStatus("loading", "Loading NumPy, SciPy & micropip locally...");
+        setStatus("loading", "scan.engine.loading_pkgs");
         await pyodide.loadPackage(["numpy", "scipy", "micropip"]);
 
-        setStatus("loading", "Installing SourceLint & Excel parsers locally...");
+        setStatus("loading", "scan.engine.loading_sl");
         var manifestResp = await fetch("./assets/manifest.json", { cache: "no-cache" });
         if (!manifestResp.ok) {
           throw new Error("Could not load ./assets/manifest.json (" + manifestResp.status + ")");
@@ -208,18 +224,14 @@
         pyodide.runPython(PYTHON_BRIDGE);
         pyodideInstance = pyodide;
 
-        setStatus(
-          "ready",
-          "Ready (SourceLint v" + manifest.version + ") — all files stay on your device."
-        );
-        loadEngineBtn.textContent = "Engine Ready";
+        setStatus("ready", "scan.engine.ready", { version: manifest.version });
+        setEngineBtn("scan.engine.ready_btn", true);
         return pyodide;
       } catch (err) {
         engineLoadingPromise = null;
-        loadEngineBtn.disabled = false;
-        loadEngineBtn.textContent = "Retry Load Engine";
-        setStatus("error", "Could not initialize local Python engine.");
-        showError("Engine initialization failed: " + (err && err.message ? err.message : String(err)));
+        setEngineBtn("scan.engine.retry_btn", false);
+        setStatus("error", "scan.engine.error");
+        showError(tr("scan.engine.err_detail", { msg: err && err.message ? err.message : String(err) }));
         throw err;
       }
     })();
@@ -231,7 +243,7 @@
     fileListEl.innerHTML = "";
     fileCountEl.textContent = String(selectedFiles.size);
     controlsPanel.hidden = selectedFiles.size === 0;
-    runScanBtn.disabled = selectedFiles.size === 0;
+    runScanBtn.disabled = selectedFiles.size === 0 || isScanning;
 
     selectedFiles.forEach(function (file, name) {
       var li = document.createElement("li");
@@ -269,11 +281,7 @@
       selectedFiles.set(safe, file);
     });
     if (skipped.length > 0) {
-      showError(
-        "Skipped unsupported file(s): " +
-          skipped.join(", ") +
-          ". Supported formats: .xlsx, .xlsm, .xls, .csv, .tsv."
-      );
+      showError(tr("scan.err.skipped", { files: skipped.join(", ") }));
     }
     renderFileList();
     if (selectedFiles.size > 0 && !pyodideInstance && !engineLoadingPromise) {
@@ -288,25 +296,28 @@
   }
 
   function renderResults(payload) {
+    lastPayload = payload;
     lastReports = payload.reports;
     hasCachedResult = true;
     reportSection.hidden = false;
 
-    reportTiming.textContent =
-      "SourceLint v" + payload.version + " · " + payload.duration_s.toFixed(2) + " s · 100% local";
+    reportTiming.textContent = tr("scan.report.timing", {
+      version: payload.version,
+      duration: payload.duration_s.toFixed(2),
+    });
 
     reportMeta.innerHTML =
-      "<span><strong>Scanned:</strong> " +
-      payload.files.length +
-      " file(s), " +
-      payload.n_sheets +
-      " sheet(s), " +
-      payload.n_numeric_columns +
-      " numeric column(s)</span>" +
-      "<span><strong>Raw values:</strong> " +
+      "<span>" +
+      tr("scan.meta.scanned", {
+        files: payload.files.length,
+        sheets: payload.n_sheets,
+        cols: payload.n_numeric_columns,
+      }) +
+      "</span><span>" +
+      tr("scan.meta.raw") +
       (payload.redact
-        ? '<span class="redacted-tag">[redacted]</span>'
-        : '<span class="pill pill-warn">shown</span>') +
+        ? '<span class="redacted-tag">' + escapeHtml(tr("scan.meta.redacted")) + "</span>"
+        : '<span class="pill pill-warn">' + escapeHtml(tr("scan.meta.shown")) + "</span>") +
       "</span>";
 
     kpiHigh.textContent = String(payload.counts.high || 0);
@@ -318,9 +329,11 @@
       findingsContainer.innerHTML =
         '<div class="clean-file-banner">' +
         '<span class="pill pill-ok">CLEAN</span>' +
-        "<span>No anomalies were flagged across the scanned files.</span>" +
+        "<span>" + escapeHtml(tr("scan.clean.all")) + "</span>" +
         "</div>";
     } else {
+      var relLabel = escapeHtml(tr("scan.related"));
+      var valLabel = escapeHtml(tr("scan.values"));
       var rowsHtml = payload.findings
         .map(function (f) {
           var sev = (f.severity || "info").toLowerCase();
@@ -328,7 +341,7 @@
           var summaryHtml = escapeHtml(f.message);
           if (f.related_texts && f.related_texts.length > 0) {
             f.related_texts.forEach(function (rel) {
-              summaryHtml += "<br><strong>Related:</strong> " + escapeHtml(rel);
+              summaryHtml += "<br><strong>" + relLabel + "</strong> " + escapeHtml(rel);
             });
           }
           if (!payload.redact && f.evidence && typeof f.evidence === "object") {
@@ -336,7 +349,8 @@
               return k + "=" + formatEvidenceValue(f.evidence[k]);
             });
             if (pairs.length > 0) {
-              summaryHtml += "<br><strong>Values:</strong> <code>" + escapeHtml(pairs.join(", ")) + "</code>";
+              summaryHtml +=
+                "<br><strong>" + valLabel + "</strong> <code>" + escapeHtml(pairs.join(", ")) + "</code>";
             }
           }
           return (
@@ -354,8 +368,11 @@
       findingsContainer.innerHTML =
         '<div class="table-wrap"><table class="data-table">' +
         "<thead><tr>" +
-        "<th>Rule ID</th><th>Severity</th><th>File &rarr; Sheet &rarr; Column/Range</th>" +
-        "<th>Summary</th><th>Recommended Action</th>" +
+        "<th>" + escapeHtml(tr("tbl.rule")) + "</th>" +
+        "<th>" + escapeHtml(tr("tbl.sev")) + "</th>" +
+        "<th>" + tr("tbl.loc") + "</th>" +
+        "<th>" + escapeHtml(tr("tbl.summary")) + "</th>" +
+        "<th>" + escapeHtml(tr("tbl.action")) + "</th>" +
         "</tr></thead>" +
         "<tbody>" + rowsHtml + "</tbody>" +
         "</table></div>";
@@ -365,7 +382,8 @@
       cleanFilesContainer.innerHTML =
         '<div class="clean-file-banner">' +
         '<span class="pill pill-ok">CLEAN</span>' +
-        "<span>No HIGH or WARN flags in: " +
+        "<span>" +
+        escapeHtml(tr("scan.clean.some")) +
         payload.clean_files
           .map(function (fn) {
             return "<code>" + escapeHtml(fn) + "</code>";
@@ -378,7 +396,9 @@
 
     if (payload.warnings && payload.warnings.length > 0) {
       warningsContainer.innerHTML =
-        '<div class="warnings-box"><strong>Warnings:</strong><ul>' +
+        '<div class="warnings-box"><strong>' +
+        escapeHtml(tr("scan.warnings")) +
+        "</strong><ul>" +
         payload.warnings
           .map(function (w) {
             return "<li>" + escapeHtml(w) + "</li>";
@@ -393,8 +413,9 @@
   async function runScan() {
     if (selectedFiles.size === 0) return;
     showError("");
+    isScanning = true;
     runScanBtn.disabled = true;
-    runScanBtn.textContent = "Scanning locally...";
+    runScanBtn.textContent = tr("scan.running");
 
     try {
       var pyodide = await ensureEngine();
@@ -418,10 +439,11 @@
       var payload = JSON.parse(rawJson);
       renderResults(payload);
     } catch (err) {
-      showError("Scan failed: " + (err && err.message ? err.message : String(err)));
+      showError(tr("scan.err.failed", { msg: err && err.message ? err.message : String(err) }));
     } finally {
+      isScanning = false;
       runScanBtn.disabled = selectedFiles.size === 0;
-      runScanBtn.textContent = "Run Local Scan";
+      runScanBtn.textContent = tr("scan.run");
     }
   }
 
@@ -443,6 +465,7 @@
     selectedFiles.clear();
     fileInput.value = "";
     lastReports = null;
+    lastPayload = null;
     hasCachedResult = false;
     reportSection.hidden = true;
     findingsContainer.innerHTML = "";
@@ -457,6 +480,18 @@
         // Ignore cleanup errors
       }
     }
+  }
+
+  // Re-translate dynamic text when language toggles
+  if (window.SourceLintI18n) {
+    window.SourceLintI18n.onChange(function () {
+      engineStatus.textContent = tr(engineStatusKey, engineStatusVars);
+      loadEngineBtn.textContent = tr(engineBtnKey);
+      runScanBtn.textContent = tr(isScanning ? "scan.running" : "scan.run");
+      if (lastPayload) {
+        renderResults(lastPayload);
+      }
+    });
   }
 
   // Event wiring

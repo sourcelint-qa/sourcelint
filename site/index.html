@@ -8,7 +8,7 @@
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
 </head>
-<body>
+<body data-page-title="title.index">
   <header class="site-header">
     <div class="container nav-inner">
       <a class="brand" href="#">
@@ -16,13 +16,16 @@
         <span>SourceLint</span>
         <span class="brand-version">v0.2</span>
       </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#quickstart">Quickstart</a>
-        <a href="./scan.html">Browser Scanner</a>
-        <a href="#rules">Rulebook</a>
-        <a href="#report-preview">Sample Report</a>
-        <a href="#expert-review">Expert Review</a>
-      </nav>
+      <div class="nav-right">
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#quickstart" data-i18n="nav.quickstart">Quickstart</a>
+          <a href="./scan.html" data-i18n="nav.scanner">Browser Scanner</a>
+          <a href="#rules" data-i18n="nav.rules">Rulebook</a>
+          <a href="#report-preview" data-i18n="nav.sample">Sample Report</a>
+          <a href="#expert-review" data-i18n="nav.review">Expert Review</a>
+        </nav>
+        <button class="lang-toggle" type="button" data-lang-toggle aria-label="Switch language to Chinese">中文</button>
+      </div>
     </div>
   </header>
 
@@ -30,30 +33,30 @@
     <!-- 1. Hero Section -->
     <section class="hero">
       <div class="container">
-        <span class="hero-eyebrow">Pre-submission Source Data Linter</span>
-        <h1>SourceLint — Pre-submission QA for Academic Source Data</h1>
-        <p class="hero-sub">
+        <span class="hero-eyebrow" data-i18n="hero.eyebrow">Pre-submission Source Data Linter</span>
+        <h1 data-i18n="hero.title">SourceLint — Pre-submission QA for Academic Source Data</h1>
+        <p class="hero-sub" data-i18n="hero.sub">
           100% offline, zero-LLM, open-source checks for placeholders, PRNG sequences,
           copy-shifted duplicates, and Excel anomalies. Your data never leaves your machine.
         </p>
 
         <div class="cta-row">
-          <a class="btn btn-primary" href="./scan.html">
+          <a class="btn btn-primary" href="./scan.html" data-i18n="hero.cta.scanner">
             Try In-Browser Scanner (Beta)
           </a>
-          <a class="btn btn-secondary" href="https://github.com/sourcelint-qa/sourcelint" target="_blank" rel="noopener noreferrer">
+          <a class="btn btn-secondary" href="https://github.com/sourcelint-qa/sourcelint" target="_blank" rel="noopener noreferrer" data-i18n="hero.cta.github">
             View on GitHub
           </a>
-          <a class="btn btn-secondary" href="#expert-review">
+          <a class="btn btn-secondary" href="#expert-review" data-i18n="hero.cta.review">
             Request Expert Review
           </a>
         </div>
 
         <ul class="badge-row" aria-label="Core guarantees">
-          <li>AGPL-3.0 Open Source</li>
-          <li>100% Local / Offline</li>
-          <li>Zero Data Uploads</li>
-          <li>Deterministic Python Engine</li>
+          <li data-i18n="badge.license">AGPL-3.0 Open Source</li>
+          <li data-i18n="badge.offline">100% Local / Offline</li>
+          <li data-i18n="badge.noupload">Zero Data Uploads</li>
+          <li data-i18n="badge.engine">Deterministic Python Engine</li>
         </ul>
       </div>
     </section>
@@ -62,8 +65,8 @@
     <section id="quickstart" class="section">
       <div class="container">
         <div class="section-header">
-          <h2>Quickstart</h2>
-          <p>
+          <h2 data-i18n="qs.title">Quickstart</h2>
+          <p data-i18n-html="qs.sub">
             Run air-gapped sanity checks on a single workbook or an entire manuscript Source Data
             directory (<code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>, <code>.tsv</code>) in under a second.
           </p>
@@ -71,12 +74,12 @@
 
         <div class="code-card">
           <div class="code-card-bar">
-            <span>Terminal (Python 3.9+)</span>
+            <span data-i18n="qs.terminal">Terminal (Python 3.9+)</span>
             <button
               class="copy-btn"
               type="button"
               data-copy-target="#quickstart-cmd"
-              data-label="Copy"
+              data-i18n="qs.copy"
             >Copy</button>
           </div>
           <pre id="quickstart-cmd" data-copy-text="pip install sourcelint
@@ -85,7 +88,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
 <span class="code-prompt">$ </span>sourcelint scan ./source_data --out report.md --html report.html</pre>
         </div>
 
-        <p class="roadmap-note">
+        <p class="roadmap-note" data-i18n-html="qs.wasm_note">
           <strong>No Python installed?</strong>
           <a href="./scan.html"><strong>Try In-Browser Scanner (Beta) &rarr;</strong></a>
           Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.
@@ -97,8 +100,8 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     <section id="rules" class="section section-alt">
       <div class="container">
         <div class="section-header">
-          <h2>What It Checks (<code>SL-*</code> Rulebook)</h2>
-          <p>
+          <h2 data-i18n-html="rules.title">What It Checks (<code>SL-*</code> Rulebook)</h2>
+          <p data-i18n="rules.sub">
             Every check emits a standardized rule ID, severity, exact cell coordinates, and a
             practical next step for human review. Raw values stay redacted by default.
           </p>
@@ -108,72 +111,72 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
           <table class="data-table">
             <thead>
               <tr>
-                <th>Rule ID</th>
-                <th>Default Severity</th>
-                <th>Category</th>
-                <th>What it checks</th>
+                <th data-i18n="rules.col.id">Rule ID</th>
+                <th data-i18n="rules.col.sev">Default Severity</th>
+                <th data-i18n="rules.col.cat">Category</th>
+                <th data-i18n="rules.col.desc">What it checks</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><span class="rule-id">SL-PRNG-001</span></td>
                 <td><span class="pill pill-high">HIGH</span></td>
-                <td>Seeded PRNG</td>
-                <td>Detects numeric runs reproducing common seeded NumPy or Python <code>random</code> streams (exact or linear <code>a*x + b</code>).</td>
+                <td data-i18n="rule.prng001.cat">Seeded PRNG</td>
+                <td data-i18n-html="rule.prng001.desc">Detects numeric runs reproducing common seeded NumPy or Python <code>random</code> streams (exact or linear <code>a*x + b</code>).</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-PRNG-002</span></td>
                 <td><span class="pill pill-warn">WARN</span></td>
-                <td>Placeholders &amp; Patterns</td>
-                <td>Flags <code>TODO</code>/<code>TBD</code>/<code>dummy</code> text, Excel error codes (<code>#DIV/0!</code>), constant columns, arithmetic series, repeated blocks, and <code>-999</code> sentinels.</td>
+                <td data-i18n-html="rule.prng002.cat">Placeholders &amp; Patterns</td>
+                <td data-i18n-html="rule.prng002.desc">Flags <code>TODO</code>/<code>TBD</code>/<code>dummy</code> text, Excel error codes (<code>#DIV/0!</code>), constant columns, arithmetic series, repeated blocks, and <code>-999</code> sentinels.</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-DUP-001</span></td>
                 <td><span class="pill pill-high">HIGH</span></td>
-                <td>Exact / Near Duplication</td>
-                <td>Finds identical or re-rounded numeric columns, subsequences, and whole sheets within a workbook or across files via rolling hashes.</td>
+                <td data-i18n="rule.dup001.cat">Exact / Near Duplication</td>
+                <td data-i18n-html="rule.dup001.desc">Finds identical or re-rounded numeric columns, subsequences, and whole sheets within a workbook or across files via rolling hashes.</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-DUP-002</span></td>
                 <td><span class="pill pill-high">HIGH</span></td>
-                <td>Copy-Shift Duplication</td>
-                <td>Detects columns or subsequences (length &ge; 6) related by a constant offset (<code>y = x + b</code>) or linear transform (<code>|r| &ge; 0.9999</code>).</td>
+                <td data-i18n="rule.dup002.cat">Copy-Shift Duplication</td>
+                <td data-i18n-html="rule.dup002.desc">Detects columns or subsequences (length &ge; 6) related by a constant offset (<code>y = x + b</code>) or linear transform (<code>|r| &ge; 0.9999</code>).</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-STAT-001</span></td>
                 <td><span class="pill pill-warn">WARN</span></td>
-                <td>GRIM Consistency</td>
-                <td>Checks whether reported means in <code>Mean</code>/<code>N</code> tables are mathematically possible for integer-scale measurements.</td>
+                <td data-i18n="rule.stat001.cat">GRIM Consistency</td>
+                <td data-i18n-html="rule.stat001.desc">Checks whether reported means in <code>Mean</code>/<code>N</code> tables are mathematically possible for integer-scale measurements.</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-STAT-002</span></td>
                 <td><span class="pill pill-high">HIGH</span></td>
-                <td>Summary Row Verification</td>
-                <td>Recomputes <code>Mean</code>, <code>SD</code>, <code>SEM</code>, <code>Median</code>, <code>N</code>, <code>Sum</code>, <code>Min</code>, and <code>Max</code> rows against the raw values above them.</td>
+                <td data-i18n="rule.stat002.cat">Summary Row Verification</td>
+                <td data-i18n-html="rule.stat002.desc">Recomputes <code>Mean</code>, <code>SD</code>, <code>SEM</code>, <code>Median</code>, <code>N</code>, <code>Sum</code>, <code>Min</code>, and <code>Max</code> rows against the raw values above them.</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-STAT-003</span></td>
                 <td><span class="pill pill-warn">WARN</span></td>
-                <td>Repeated Error Values</td>
-                <td>Flags identical multi-decimal SD/SEM values or repeated <code>(Mean, SD/SEM)</code> tuples across independent groups.</td>
+                <td data-i18n="rule.stat003.cat">Repeated Error Values</td>
+                <td data-i18n-html="rule.stat003.desc">Flags identical multi-decimal SD/SEM values or repeated <code>(Mean, SD/SEM)</code> tuples across independent groups.</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-STAT-004</span></td>
                 <td><span class="pill pill-info">INFO</span></td>
-                <td>Terminal Digits</td>
-                <td>Low-severity informational chi-square note when terminal digits are unusually uniform or skewed (<code>N &ge; 50</code>).</td>
+                <td data-i18n="rule.stat004.cat">Terminal Digits</td>
+                <td data-i18n-html="rule.stat004.desc">Low-severity informational chi-square note when terminal digits are unusually uniform or skewed (<code>N &ge; 50</code>).</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-EXCEL-001</span></td>
                 <td><span class="pill pill-high">HIGH</span></td>
-                <td>Mixed Formula / Hardcoded</td>
-                <td>Inspects <code>.xlsx</code>/<code>.xlsm</code> formulas to catch columns or rows where most cells use formulas but one or more are hardcoded numbers.</td>
+                <td data-i18n="rule.excel001.cat">Mixed Formula / Hardcoded</td>
+                <td data-i18n-html="rule.excel001.desc">Inspects <code>.xlsx</code>/<code>.xlsm</code> formulas to catch columns or rows where most cells use formulas but one or more are hardcoded numbers.</td>
               </tr>
               <tr>
                 <td><span class="rule-id">SL-EXCEL-002</span></td>
                 <td><span class="pill pill-warn">WARN</span></td>
-                <td>Hidden Numeric Data</td>
-                <td>Flags hidden worksheets, rows, or columns containing numeric data so leftover drafts are not submitted accidentally.</td>
+                <td data-i18n="rule.excel002.cat">Hidden Numeric Data</td>
+                <td data-i18n-html="rule.excel002.desc">Flags hidden worksheets, rows, or columns containing numeric data so leftover drafts are not submitted accidentally.</td>
               </tr>
             </tbody>
           </table>
@@ -185,8 +188,8 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     <section id="report-preview" class="section">
       <div class="container">
         <div class="section-header">
-          <h2>Sample Redacted Report Preview</h2>
-          <p>
+          <h2 data-i18n="sample.title">Sample Redacted Report Preview</h2>
+          <p data-i18n-html="sample.sub">
             Reports are generated locally as standalone Markdown, static HTML, or JSON. Raw
             unpublished cell values are redacted by default (opt in with <code>--show-values</code>).
           </p>
@@ -194,19 +197,19 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
 
         <div class="report-frame" role="region" aria-label="Sample SourceLint HTML report">
           <div class="report-chrome">
-            <span>sourcelint_report.html — local static file</span>
-            <span>SourceLint v0.2.0 · 0.29 s · 100% offline</span>
+            <span data-i18n="sample.chrome.left">sourcelint_report.html — local static file</span>
+            <span data-i18n="sample.chrome.right">SourceLint v0.2.0 · 0.29 s · 100% offline</span>
           </div>
           <div class="report-body">
-            <div class="disclaimer-box">
+            <div class="disclaimer-box" data-i18n-html="disclaimer.html">
               <strong>Disclaimer:</strong> Pre-submission QA tool only. Flags indicate statistical or
               structural anomalies requiring human review, <strong>NOT</strong> proof of misconduct or fabrication.
             </div>
 
             <div class="report-meta">
-              <span><strong>Target:</strong> <code>./manuscript_source_data</code></span>
-              <span><strong>Scanned:</strong> 3 files, 6 sheets, 18 numeric columns</span>
-              <span><strong>Raw values:</strong> <span class="redacted-tag">[redacted]</span></span>
+              <span data-i18n-html="sample.meta.target"><strong>Target:</strong> <code>./manuscript_source_data</code></span>
+              <span data-i18n-html="sample.meta.scanned"><strong>Scanned:</strong> 3 files, 6 sheets, 18 numeric columns</span>
+              <span data-i18n-html="sample.meta.raw"><strong>Raw values:</strong> <span class="redacted-tag">[redacted]</span></span>
             </div>
 
             <div class="summary-strip">
@@ -223,7 +226,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
                 <div class="summary-tile-val" style="color:#475569;">0</div>
               </div>
               <div class="summary-tile">
-                <div class="summary-tile-label">Clean Files</div>
+                <div class="summary-tile-label" data-i18n="kpi.clean">Clean Files</div>
                 <div class="summary-tile-val" style="color:#047857;">1 / 3</div>
               </div>
             </div>
@@ -232,11 +235,11 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Rule ID</th>
-                    <th>Severity</th>
-                    <th>File &rarr; Sheet &rarr; Column/Range</th>
-                    <th>Summary</th>
-                    <th>Recommended Action</th>
+                    <th data-i18n="tbl.rule">Rule ID</th>
+                    <th data-i18n="tbl.sev">Severity</th>
+                    <th data-i18n-html="tbl.loc">File &rarr; Sheet &rarr; Column/Range</th>
+                    <th data-i18n="tbl.summary">Summary</th>
+                    <th data-i18n="tbl.action">Recommended Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -244,22 +247,22 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
                     <td><span class="rule-id">[SL-PRNG-001]</span></td>
                     <td><span class="pill pill-high">HIGH</span></td>
                     <td><code>Fig1_SourceData.xlsx &rarr; Panel_a &rarr; C (Treatment) &rarr; rows 2-31</code></td>
-                    <td>30 consecutive values reproduce <code>numpy.random.default_rng(42).standard_normal()</code> within rounding to 6 decimals.</td>
-                    <td>Verify against raw instrument exports; replace any leftover plotting-template values with final experimental data.</td>
+                    <td data-i18n-html="sample.row1.sum">30 consecutive values reproduce <code>numpy.random.default_rng(42).standard_normal()</code> within rounding to 6 decimals.</td>
+                    <td data-i18n-html="sample.row1.act">Verify against raw instrument exports; replace any leftover plotting-template values with final experimental data.</td>
                   </tr>
                   <tr>
                     <td><span class="rule-id">[SL-DUP-002]</span></td>
                     <td><span class="pill pill-high">HIGH</span></td>
                     <td><code>Fig2_SourceData.xlsx &rarr; Panel_b &rarr; D (Cohort_B) &rarr; rows 2-13</code></td>
-                    <td>12 consecutive values differ from <code>Panel_a &rarr; B (Control) &rarr; rows 2-13</code> by a constant offset <span class="redacted-tag">[redacted]</span>.</td>
-                    <td>Confirm whether this is an intentional baseline-adjusted column or an accidental copy-shift between groups.</td>
+                    <td data-i18n-html="sample.row2.sum">12 consecutive values differ from <code>Panel_a &rarr; B (Control) &rarr; rows 2-13</code> by a constant offset <span class="redacted-tag">[redacted]</span>.</td>
+                    <td data-i18n-html="sample.row2.act">Confirm whether this is an intentional baseline-adjusted column or an accidental copy-shift between groups.</td>
                   </tr>
                   <tr>
                     <td><span class="rule-id">[SL-EXCEL-001]</span></td>
                     <td><span class="pill pill-high">HIGH</span></td>
                     <td><code>Fig2_SourceData.xlsx &rarr; Panel_c &rarr; E (Normalized) &rarr; row 7</code></td>
-                    <td>Column has 11 formula cells but 1 hardcoded numeric value at row 7 (<span class="redacted-tag">[redacted]</span>).</td>
-                    <td>Inspect cell <code>E7</code> in Excel to confirm whether the formula was unintentionally overwritten.</td>
+                    <td data-i18n-html="sample.row3.sum">Column has 11 formula cells but 1 hardcoded numeric value at row 7 (<span class="redacted-tag">[redacted]</span>).</td>
+                    <td data-i18n-html="sample.row3.act">Inspect cell <code>E7</code> in Excel to confirm whether the formula was unintentionally overwritten.</td>
                   </tr>
                 </tbody>
               </table>
@@ -267,7 +270,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
 
             <div class="clean-file-banner">
               <span class="pill pill-ok">CLEAN</span>
-              <span>
+              <span data-i18n-html="sample.clean">
                 <code>Fig3_Control_SourceData.csv</code> — 6 numeric columns, 60 rows, summary rows verified:
                 <strong>0 HIGH, 0 WARN, 0 INFO</strong>.
               </span>
@@ -281,8 +284,8 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     <section id="expert-review" class="section section-alt">
       <div class="container">
         <div class="section-header">
-          <h2>Confidential Pre-Submission Expert Review</h2>
-          <p>
+          <h2 data-i18n="review.title">Confidential Pre-Submission Expert Review</h2>
+          <p data-i18n-html="review.sub">
             For PIs, senior authors, and R&amp;D teams who do not have time to run CLI checks—or
             want an independent second pair of eyes on flagged items before submitting to
             <em>Nature</em>, <em>Science</em>, or <em>Cell</em>.
@@ -291,36 +294,37 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
 
         <div class="audit-card">
           <div>
-            <h3>Independent QA Without Exposing Sensitive Data</h3>
-            <p>
+            <h3 data-i18n="review.card.title">Independent QA Without Exposing Sensitive Data</h3>
+            <p data-i18n-html="review.card.p">
               Reviews can be conducted strictly from your locally generated redacted report or via
               your institution's read-only VDI environment. Every review produces a structured
               <strong>Pre-submission QA Audit Log</strong> suitable for internal lab records:
             </p>
             <ul class="audit-list">
-              <li>Exact SourceLint rule version, scan parameters, and timestamps.</li>
-              <li>Triage of every flagged anomaly separating benign artifacts from items to fix.</li>
-              <li>Actionable human review notes referencing sheet, column, and row ranges.</li>
-              <li>Confidential handling with zero third-party cloud or LLM processing.</li>
+              <li data-i18n="review.li1">Exact SourceLint rule version, scan parameters, and timestamps.</li>
+              <li data-i18n="review.li2">Triage of every flagged anomaly separating benign artifacts from items to fix.</li>
+              <li data-i18n="review.li3">Actionable human review notes referencing sheet, column, and row ranges.</li>
+              <li data-i18n="review.li4">Confidential handling with zero third-party cloud or LLM processing.</li>
             </ul>
           </div>
 
           <div class="audit-panel">
-            <h4>Request a Pre-Submission Review</h4>
-            <p>
+            <h4 data-i18n="review.panel.title">Request a Pre-Submission Review</h4>
+            <p data-i18n="review.panel.p">
               Send a brief note with your target submission timeline and approximate number of
               Source Data workbooks. No data attachments needed in the initial email.
             </p>
             <a
               class="btn btn-primary"
               href="mailto:review@sourcelint.com?subject=SourceLint%20Pre-submission%20Review%20Inquiry"
+              data-i18n="review.panel.btn"
             >
               Contact for Expert Review
             </a>
-            <p class="audit-response-note">
+            <p class="audit-response-note" data-i18n="review.panel.resp">
               Typical response within 24–48 hours · Optional mutual NDA available before reviewing flagged summaries.
             </p>
-            <p class="audit-scope-note">
+            <p class="audit-scope-note" data-i18n-html="review.panel.scope">
               <strong>Scope note:</strong> Deliverable is an internal Pre-submission QA Audit Log
               (rule version, timestamps, and human review notes). It is an independent quality check
               for authors—<strong>not</strong> an official journal endorsement, certification, or
@@ -335,19 +339,21 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
   <!-- 6. Footer -->
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>
+      <div data-i18n-html="footer.index">
         <strong>SourceLint</strong> · Licensed under <strong>AGPL-3.0</strong> ·
         Zero analytics tracking on uploaded files (no uploads exist).
       </div>
       <div class="footer-links">
         <a href="https://github.com/sourcelint-qa/sourcelint" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="#quickstart">Quickstart</a>
-        <a href="#rules">Rulebook</a>
-        <a href="#expert-review">Expert Review</a>
+        <a href="#quickstart" data-i18n="nav.quickstart">Quickstart</a>
+        <a href="./scan.html" data-i18n="nav.scanner">Browser Scanner</a>
+        <a href="#rules" data-i18n="nav.rules">Rulebook</a>
+        <a href="#expert-review" data-i18n="nav.review">Expert Review</a>
       </div>
     </div>
   </footer>
 
+  <script src="./i18n.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

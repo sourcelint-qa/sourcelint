@@ -2,6 +2,10 @@
 (function () {
   "use strict";
 
+  function tr(key, fallback) {
+    return window.SourceLintI18n ? window.SourceLintI18n.t(key) : fallback;
+  }
+
   function fallbackCopy(text) {
     var area = document.createElement("textarea");
     area.value = text;
@@ -26,11 +30,10 @@
 
       var text = target.getAttribute("data-copy-text") || target.textContent.trim();
       var done = function () {
-        var original = btn.getAttribute("data-label") || "Copy";
-        btn.textContent = "Copied";
+        btn.textContent = tr("qs.copied", "Copied");
         btn.setAttribute("data-copied", "true");
         window.setTimeout(function () {
-          btn.textContent = original;
+          btn.textContent = tr("qs.copy", "Copy");
           btn.removeAttribute("data-copied");
         }, 1800);
       };
