@@ -232,6 +232,57 @@
     return String(v);
   }
 
+  function buildFindingsTableHtml(items, redact) {
+    var relLabel = escapeHtml(tr("scan.related"));
+    var valLabel = escapeHtml(tr("scan.values"));
+    var rowsHtml = items
+      .map(function (f) {
+        var sev = (f.severity || "info").toLowerCase();
+        var sevClass = sev === "high" ? "pill-high" : sev === "warn" ? "pill-warn" : "pill-info";
+        var summaryHtml = escapeHtml(f.message);
+        if (f.related_texts && f.related_texts.length > 0) {
+          f.related_texts.slice(0, 5).forEach(function (rel) {
+            summaryHtml += "<br><strong>" + relLabel + "</strong> " + escapeHtml(rel);
+          });
+          if (f.related_texts.length > 5) {
+            summaryHtml += "<br><em>(+" + (f.related_texts.length - 5) + " more)</em>";
+          }
+        }
+        if (!redact && f.evidence && typeof f.evidence === "object") {
+          var pairs = Object.keys(f.evidence).map(function (k) {
+            return k + "=" + formatEvidenceValue(f.evidence[k]);
+          });
+          if (pairs.length > 0) {
+            summaryHtml +=
+              "<br><strong>" + valLabel + "</strong> <code>" + escapeHtml(pairs.join(", ")) + "</code>";
+          }
+        }
+        return (
+          "<tr>" +
+          '<td><span class="rule-id">[' + escapeHtml(f.rule_id) + "]</span></td>" +
+          '<td><span class="pill ' + sevClass + '">' + escapeHtml(sev.toUpperCase()) + "</span></td>" +
+          "<td><code>" + escapeHtml(f.location_text) + "</code></td>" +
+          "<td>" + summaryHtml + "</td>" +
+          "<td>" + escapeHtml(f.recommendation) + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    return (
+      '<div class="table-wrap"><table class="data-table">' +
+      "<thead><tr>" +
+      "<th>" + escapeHtml(tr("tbl.rule")) + "</th>" +
+      "<th>" + escapeHtml(tr("tbl.sev")) + "</th>" +
+      "<th>" + tr("tbl.loc") + "</th>" +
+      "<th>" + escapeHtml(tr("tbl.summary")) + "</th>" +
+      "<th>" + escapeHtml(tr("tbl.action")) + "</th>" +
+      "</tr></thead>" +
+      "<tbody>" + rowsHtml + "</tbody>" +
+      "</table></div>"
+    );
+  }
+
   function renderResults(payload) {
     lastPayload = payload;
     lastReports = payload.reports;
@@ -269,50 +320,69 @@
         "<span>" + escapeHtml(tr("scan.clean.all")) + "</span>" +
         "</div>";
     } else {
-      var relLabel = escapeHtml(tr("scan.related"));
-      var valLabel = escapeHtml(tr("scan.values"));
-      var rowsHtml = payload.findings
-        .map(function (f) {
-          var sev = (f.severity || "info").toLowerCase();
-          var sevClass = sev === "high" ? "pill-high" : sev === "warn" ? "pill-warn" : "pill-info";
-          var summaryHtml = escapeHtml(f.message);
-          if (f.related_texts && f.related_texts.length > 0) {
-            f.related_texts.forEach(function (rel) {
-              summaryHtml += "<br><strong>" + relLabel + "</strong> " + escapeHtml(rel);
-            });
-          }
-          if (!payload.redact && f.evidence && typeof f.evidence === "object") {
-            var pairs = Object.keys(f.evidence).map(function (k) {
-              return k + "=" + formatEvidenceValue(f.evidence[k]);
-            });
-            if (pairs.length > 0) {
-              summaryHtml +=
-                "<br><strong>" + valLabel + "</strong> <code>" + escapeHtml(pairs.join(", ")) + "</code>";
-            }
-          }
-          return (
-            "<tr>" +
-            '<td><span class="rule-id">[' + escapeHtml(f.rule_id) + "]</span></td>" +
-            '<td><span class="pill ' + sevClass + '">' + escapeHtml(sev.toUpperCase()) + "</span></td>" +
-            "<td><code>" + escapeHtml(f.location_text) + "</code></td>" +
-            "<td>" + summaryHtml + "</td>" +
-            "<td>" + escapeHtml(f.recommendation) + "</td>" +
-            "</tr>"
-          );
-        })
-        .join("");
+      var HIGH_LIMIT = 50;
+      var collapseAttr = payload.findings.length > 30 ? "" : " open";
+      var highItems = payload.findings.filter(function (f) {
+        return (f.severity || "").toLowerCase() === "high";
+      });
+      var warnItems = payload.findings.filter(function (f) {
+        return (f.severity || "").toLowerCase() === "warn";
+      });
+      var infoItems = payload.findings.filter(function (f) {
+        return (f.severity || "").toLowerCase() === "info";
+      });
 
-      findingsContainer.innerHTML =
-        '<div class="table-wrap"><table class="data-table">' +
-        "<thead><tr>" +
-        "<th>" + escapeHtml(tr("tbl.rule")) + "</th>" +
-        "<th>" + escapeHtml(tr("tbl.sev")) + "</th>" +
-        "<th>" + tr("tbl.loc") + "</th>" +
-        "<th>" + escapeHtml(tr("tbl.summary")) + "</th>" +
-        "<th>" + escapeHtml(tr("tbl.action")) + "</th>" +
-        "</tr></thead>" +
-        "<tbody>" + rowsHtml + "</tbody>" +
-        "</table></div>";
+      var htmlParts = [];
+      htmlParts.push(
+        '<h3 class="findings-group-title">' +
+          escapeHtml(tr("scan.sec.high", { n: highItems.length })) +
+          "</h3>"
+      );
+      if (highItems.length === 0) {
+        htmlParts.push('<p class="muted-note">' + escapeHtml(tr("scan.sec.high_none")) + "</p>");
+      } else if (highItems.length <= HIGH_LIMIT) {
+        htmlParts.push(buildFindingsTableHtml(highItems, payload.redact));
+      } else {
+        htmlParts.push(buildFindingsTableHtml(highItems.slice(0, HIGH_LIMIT), payload.redact));
+        htmlParts.push(
+          '<details class="more-findings"><summary>' +
+            escapeHtml(
+              tr("scan.sec.show_all", {
+                total: highItems.length,
+                more: highItems.length - HIGH_LIMIT,
+              })
+            ) +
+            "</summary>" +
+            buildFindingsTableHtml(highItems.slice(HIGH_LIMIT), payload.redact) +
+            "</details>"
+        );
+      }
+
+      if (warnItems.length > 0) {
+        htmlParts.push(
+          '<details class="sev-group"' +
+            collapseAttr +
+            "><summary>" +
+            escapeHtml(tr("scan.sec.warn", { n: warnItems.length })) +
+            "</summary>" +
+            buildFindingsTableHtml(warnItems, payload.redact) +
+            "</details>"
+        );
+      }
+
+      if (infoItems.length > 0) {
+        htmlParts.push(
+          '<details class="sev-group"' +
+            collapseAttr +
+            "><summary>" +
+            escapeHtml(tr("scan.sec.info", { n: infoItems.length })) +
+            "</summary>" +
+            buildFindingsTableHtml(infoItems, payload.redact) +
+            "</details>"
+        );
+      }
+
+      findingsContainer.innerHTML = htmlParts.join("\n");
     }
 
     if (payload.clean_files.length > 0 && payload.findings.length > 0) {

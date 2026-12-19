@@ -935,3 +935,47 @@ pre {
   margin: 0.4rem 0 0;
   padding-left: 1.2rem;
 }
+
+.findings-group-title {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+.muted-note {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+details.sev-group {
+  margin-top: 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 0.65rem 0.9rem;
+}
+
+details.sev-group > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.94rem;
+  color: var(--text);
+  padding: 0.15rem 0;
+}
+
+details.sev-group[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+details.more-findings {
+  margin-top: 0.65rem;
+}
+
+details.more-findings > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--accent);
+  padding: 0.35rem 0;
+}

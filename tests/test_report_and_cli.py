@@ -155,6 +155,43 @@ def test_cli_pdf_export_and_fallback(tmp_path: Path) -> None:
     assert b"%%EOF" in fallback
 
 
+def test_html_report_pagination_and_collapsible_groups() -> None:
+    from sourcelint.models import Finding, Location
+    from sourcelint.report import render_html
+    from sourcelint.scanner import ScanConfig, ScanResult
+
+    findings = [
+        Finding(
+            "SL-DUP-001", "Identical columns", Severity.HIGH, 0.95,
+            Location("big.xlsx", f"S{i}", "B (Val)", 2, 20),
+            f"Finding {i}", "Review.",
+        )
+        for i in range(55)
+    ] + [
+        Finding(
+            "SL-PRNG-002", "Placeholder", Severity.WARN, 0.8,
+            Location("big.xlsx", "S0", "C (Note)", 2, 2),
+            "Placeholder", "Fix.",
+        ),
+        Finding(
+            "SL-STAT-004", "Digits", Severity.INFO, 0.3,
+            Location("big.xlsx", "S0", "D (Raw)", 2, 60),
+            "Digit note", "Context only.",
+        ),
+    ]
+    res = ScanResult(
+        target="big.xlsx", files=["big.xlsx"], n_sheets=55, n_columns=60,
+        n_numeric_columns=55, findings=findings, warnings=[], config=ScanConfig(),
+        started_at="2026-12-18T00:00:00Z", duration_s=0.5,
+    )
+    html_out = render_html(res)
+    assert "Top Priority Review (HIGH &mdash; 55)" in html_out
+    assert "Show all 55 HIGH findings (+5 more)" in html_out
+    # Total > 30 -> WARN and INFO <details> must be collapsed (no `open` attribute)
+    assert "<details class='sev-group'><summary>Warnings (WARN &mdash; 1)</summary>" in html_out
+    assert "<details class='sev-group'><summary>Informational Notes (INFO &mdash; 1)</summary>" in html_out
+
+
 def test_cli_missing_path_returns_2(tmp_path: Path) -> None:
     rc = main(["scan", str(tmp_path / "nope"), "--quiet"])
     assert rc == 2

@@ -73,10 +73,41 @@ _ID_LIKE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_AXIS_METADATA_RE = re.compile(
+    r"(?<![a-z])("
+    r"bins?|cent(?:er|re)s?|histogram|time|t\s*\([^)]*\)|wavelength|ph|"
+    r"conc(?:entration)?|steps?|index|idx|ids?|frames?|pixels?|x[- ]?axis|"
+    r"m/z|retention|distance|position|pos|frequency|freq"
+    r")(?![a-z])|^\s*%(?:\s|$)",
+    re.IGNORECASE,
+)
+
 
 def is_id_like(name: str | None) -> bool:
     """Heuristic: does a header look like an index/design variable (ID, time, dose)?"""
     return bool(name) and bool(_ID_LIKE_RE.search(name or ""))
+
+
+def is_axis_or_metadata_header(name: str | None) -> bool:
+    """Heuristic: does a header indicate an independent axis or metadata column?
+
+    Used by duplication detectors (``SL-DUP-001`` / ``SL-DUP-002``) to skip
+    shared coordinate axes such as ``Histogram bin center``, ``t (ms)``,
+    ``Wavelength``, ``pH``, ``Conc``, ``Pixel``, ``Frame``, or ``X-axis``.
+    """
+    return bool(name) and bool(_AXIS_METADATA_RE.search(name or ""))
+
+
+def is_arithmetic_sequence(values: np.ndarray, rtol: float = 1e-9) -> bool:
+    """Return True if ``values`` is a strict arithmetic progression (or constant).
+
+    Checks ``np.std(np.diff(values)) < rtol * max(1.0, abs(np.mean(np.diff(values))))``.
+    """
+    if len(values) < 4:
+        return False
+    diffs = np.diff(values)
+    mean_d = float(np.mean(diffs))
+    return float(np.std(diffs)) < rtol * max(1.0, abs(mean_d))
 
 
 def _column_labels(sheet: SheetData) -> dict[int, str]:

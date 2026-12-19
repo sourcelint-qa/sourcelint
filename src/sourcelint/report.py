@@ -187,6 +187,10 @@ th{background:#f6f8fa}.num{text-align:right}
 .sev{font-weight:700;padding:.1rem .4rem;border-radius:4px;color:#fff;font-size:.8rem}
 .high{background:#cf222e}.warn{background:#bc4c00}.info{background:#6e7781}
 code{background:#f6f8fa;padding:0 .25rem;border-radius:3px}
+details.sev-group{margin:1rem 0;border:1px solid #d0d7de;border-radius:6px;padding:.5rem .85rem;background:#fbfcfd}
+details.sev-group>summary{cursor:pointer;font-weight:600;padding:.25rem 0;list-style-position:inside}
+details.more-findings{margin:-.75rem 0 1.25rem}
+details.more-findings>summary{cursor:pointer;font-weight:600;color:#0969da;padding:.35rem 0}
 footer{margin-top:3rem;color:#6e7781;font-size:.8rem;border-top:1px solid #d0d7de;padding-top:.75rem}
 @media print{
 @page{size:A4 landscape;margin:12mm}
@@ -194,6 +198,36 @@ body{margin:0;max-width:none;padding:0;font-size:10pt;-webkit-print-color-adjust
 table{font-size:8.5pt}thead{display:table-header-group}tr{break-inside:avoid}
 }
 """
+
+
+_HIGH_PAGE_SIZE = 50
+_COLLAPSE_THRESHOLD = 30
+
+
+def _html_findings_table(items: list[Finding], show_values: bool) -> str:
+    e = html.escape
+    rows = [
+        "<table><thead><tr><th>Rule ID</th><th>Severity</th>"
+        "<th>File -&gt; Sheet -&gt; Column/Range</th>"
+        "<th>Summary</th><th>Recommended Action</th></tr></thead><tbody>"
+    ]
+    for f in items:
+        msg = e(f.message)
+        for rel in f.related[:5]:
+            msg += f"<br><strong>Related:</strong> {e(rel.describe())}"
+        if len(f.related) > 5:
+            msg += f"<br><em>(+{len(f.related) - 5} more related locations)</em>"
+        if show_values and f.evidence:
+            ev = ", ".join(f"{k}={_fmt_value(v)}" for k, v in f.evidence.items())
+            msg += f"<br><strong>Values:</strong> {e(ev)}"
+        rows.append(
+            f"<tr><td><code>[{e(f.rule_id)}]</code></td>"
+            f"<td><span class='sev {f.severity.value}'>{f.severity.label}</span></td>"
+            f"<td>{e(f.location.describe())}</td>"
+            f"<td>{msg}</td><td>{e(f.recommendation)}</td></tr>"
+        )
+    rows.append("</tbody></table>")
+    return "\n".join(rows)
 
 
 def render_html(
@@ -240,29 +274,44 @@ def render_html(
             )
         parts.append("</table>")
 
-    parts.append("<h2>Findings</h2>")
-    if not result.findings:
-        parts.append("<p>No anomalies were flagged.</p>")
+    total = len(result.findings)
+    if not total:
+        parts.append("<h2>Findings</h2><p>No anomalies were flagged.</p>")
     else:
-        parts.append(
-            "<table><tr><th>Rule ID</th><th>Severity</th>"
-            "<th>File -&gt; Sheet -&gt; Column/Range</th>"
-            "<th>Summary</th><th>Recommended Action</th></tr>"
-        )
-        for f in result.findings:
-            msg = e(f.message)
-            for rel in f.related:
-                msg += f"<br><strong>Related:</strong> {e(rel.describe())}"
-            if show_values and f.evidence:
-                ev = ", ".join(f"{k}={_fmt_value(v)}" for k, v in f.evidence.items())
-                msg += f"<br><strong>Values:</strong> {e(ev)}"
+        high_items = [f for f in result.findings if f.severity is Severity.HIGH]
+        warn_items = [f for f in result.findings if f.severity is Severity.WARN]
+        info_items = [f for f in result.findings if f.severity is Severity.INFO]
+        open_attr = "" if total > _COLLAPSE_THRESHOLD else " open"
+
+        parts.append(f"<h2>Top Priority Review (HIGH &mdash; {len(high_items)})</h2>")
+        if not high_items:
+            parts.append("<p>No HIGH-priority anomalies were flagged.</p>")
+        elif len(high_items) <= _HIGH_PAGE_SIZE:
+            parts.append(_html_findings_table(high_items, show_values))
+        else:
+            parts.append(_html_findings_table(high_items[:_HIGH_PAGE_SIZE], show_values))
+            remaining = len(high_items) - _HIGH_PAGE_SIZE
             parts.append(
-                f"<tr><td><code>[{e(f.rule_id)}]</code></td>"
-                f"<td><span class='sev {f.severity.value}'>{f.severity.label}</span></td>"
-                f"<td>{e(f.location.describe())}</td>"
-                f"<td>{msg}</td><td>{e(f.recommendation)}</td></tr>"
+                f"<details class='more-findings'><summary>Show all {len(high_items)} HIGH findings "
+                f"(+{remaining} more)</summary>"
+                + _html_findings_table(high_items[_HIGH_PAGE_SIZE:], show_values)
+                + "</details>"
             )
-        parts.append("</table>")
+
+        if warn_items:
+            parts.append(
+                f"<details class='sev-group'{open_attr}>"
+                f"<summary>Warnings (WARN &mdash; {len(warn_items)})</summary>"
+                + _html_findings_table(warn_items, show_values)
+                + "</details>"
+            )
+        if info_items:
+            parts.append(
+                f"<details class='sev-group'{open_attr}>"
+                f"<summary>Informational Notes (INFO &mdash; {len(info_items)})</summary>"
+                + _html_findings_table(info_items, show_values)
+                + "</details>"
+            )
 
     if result.warnings:
         parts.append(

@@ -121,3 +121,66 @@ def test_linear_scale_duplication() -> None:
     assert dup2[0].details["transform"] == "linear"
     assert dup2[0].details["pearson_r"] >= 0.9999
     assert dup2[0].severity is Severity.HIGH
+
+
+def test_axis_headers_and_arithmetic_progressions_excluded() -> None:
+    # Shared histogram bin centers and t (ms) axes across sheets must not trigger SL-DUP-001/002
+    bins = [0.05 + 0.1 * i for i in range(25)]
+    times = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]
+    # Non-uniform custom axis with axis header
+    wavelengths = [400.0, 415.0, 440.0, 475.0, 510.0, 555.0, 610.0, 670.0, 740.0, 820.0]
+    sh1 = _sheet("nat.xlsx", "FigS5", ["Histogram bin center", "t (ms)", "Wavelength (nm)"], [bins, times, wavelengths])
+    sh2 = _sheet("nat.xlsx", "FigS6", ["Histogram bin center", "t (ms)", "Wavelength (nm)"], [bins, [t + 10.0 for t in times], wavelengths])
+
+    assert detect_duplication([sh1, sh2], min_run=8, min_shift_run=6) == []
+
+    # Even with a generic header, an arithmetic progression with a non-linear outlier tail
+    # must not produce a HIGH duplication/linear-transform on the arithmetic prefix.
+    ap_plus_tail_a = [10.0 + 2.5 * i for i in range(12)] + [99.1, 42.3]
+    ap_plus_tail_b = [20.0 + 5.0 * i for i in range(12)] + [12.4, 88.7]
+    sh3 = _sheet("ap.xlsx", "S1", ["SignalA"], [ap_plus_tail_a])
+    sh4 = _sheet("ap.xlsx", "S2", ["SignalB"], [ap_plus_tail_b])
+    high_hits = [f for f in detect_duplication([sh3, sh4]) if f.severity is Severity.HIGH]
+    assert high_hits == []
+
+
+def test_union_find_collapses_four_identical_columns_into_one_finding() -> None:
+    rng = np.random.default_rng(77777)
+    vals = np.round(rng.normal(12.0, 3.0, 20), 4).tolist()
+    sheets = [
+        _sheet("wb.xlsx", f"FigS{i}", [f"Trace_{i}"], [vals])
+        for i in range(5, 9)
+    ]
+    findings = detect_duplication(sheets, min_run=8)
+    dup1 = [f for f in findings if f.rule_id == "SL-DUP-001" and f.details["kind"] == "DUP-COLUMN"]
+    # 4 identical columns -> 1 grouped cluster finding (NOT 6 pairwise rows)
+    assert len(dup1) == 1
+    assert dup1[0].severity is Severity.HIGH
+    assert dup1[0].details["cluster_size"] == 4
+    assert len(dup1[0].related) == 3
+
+
+def test_adaptive_subsequence_filtering_on_long_discrete_columns() -> None:
+    rng = np.random.default_rng(88888)
+    n = 1500
+    # Two long discrete/low-entropy traces sharing a 12-value identical snippet by chance
+    a = rng.integers(0, 6, size=n).astype(float)
+    b = rng.integers(0, 6, size=n).astype(float)
+    snippet = np.array([1.0, 4.0, 2.0, 5.0, 0.0, 3.0, 2.0, 4.0, 1.0, 5.0, 0.0, 3.0])
+    a[200 : 200 + len(snippet)] = snippet
+    b[700 : 700 + len(snippet)] = snippet
+
+    sh1 = _sheet("long.xlsx", "Trace1", ["CountsA"], [a.tolist()])
+    sh2 = _sheet("long.xlsx", "Trace2", ["CountsB"], [b.tolist()])
+    assert detect_duplication([sh1, sh2], min_run=8) == []
+
+    # By contrast, a 25-value high-uniqueness continuous block injected into two long traces IS caught
+    c = np.round(rng.normal(50.0, 10.0, size=n), 4)
+    d = np.round(rng.normal(50.0, 10.0, size=n), 4)
+    injected = np.round(rng.normal(100.0, 15.0, size=25), 4)
+    c[300:325] = injected
+    d[900:925] = injected
+    sh3 = _sheet("long2.xlsx", "T1", ["FluorescenceA"], [c.tolist()])
+    sh4 = _sheet("long2.xlsx", "T2", ["FluorescenceB"], [d.tolist()])
+    findings = detect_duplication([sh3, sh4], min_run=8)
+    assert any(f.rule_id == "SL-DUP-001" and f.severity is Severity.HIGH for f in findings)
