@@ -744,6 +744,26 @@ pre {
 .status-loading {
   background: #d97706;
   box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.2);
+  animation: sl-pulse 1.2s ease-in-out infinite;
+}
+
+.btn.is-busy::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: sl-spin 0.75s linear infinite;
+}
+
+@keyframes sl-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sl-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }
 
 .status-ready {

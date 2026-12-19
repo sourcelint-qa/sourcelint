@@ -14,6 +14,10 @@ from __future__ import annotations
 
 import html
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -184,6 +188,11 @@ th{background:#f6f8fa}.num{text-align:right}
 .high{background:#cf222e}.warn{background:#bc4c00}.info{background:#6e7781}
 code{background:#f6f8fa;padding:0 .25rem;border-radius:3px}
 footer{margin-top:3rem;color:#6e7781;font-size:.8rem;border-top:1px solid #d0d7de;padding-top:.75rem}
+@media print{
+@page{size:A4 landscape;margin:12mm}
+body{margin:0;max-width:none;padding:0;font-size:10pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+table{font-size:8.5pt}thead{display:table-header-group}tr{break-inside:avoid}
+}
 """
 
 
@@ -293,6 +302,201 @@ def render_json(result: ScanResult, show_values: bool = False) -> str:
     return json.dumps(payload, indent=2, default=str)
 
 
+# --------------------------------------------------------------------------- #
+# PDF (100% offline: WeasyPrint -> local Chromium/Edge headless -> pure Python)
+# --------------------------------------------------------------------------- #
+def _find_local_browser() -> str | None:
+    """Locate a local Chromium/Chrome/Edge executable for offline HTML->PDF."""
+    candidates = [
+        "msedge",
+        "chrome",
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+    ]
+    for name in candidates:
+        found = shutil.which(name)
+        if found:
+            return found
+    win_paths = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    mac_paths = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ]
+    for path in win_paths + mac_paths:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _pdf_escape(text: str) -> str:
+    safe = text.encode("latin-1", errors="replace").decode("latin-1")
+    return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _minimal_pdf_bytes(lines: list[str]) -> bytes:
+    """Zero-dependency pure-Python PDF 1.4 fallback for air-gapped environments."""
+    # A4 portrait (595 x 842 pt), 10pt Courier/Helvetica, ~56 lines per page
+    lines_per_page = 54
+    wrapped: list[str] = []
+    for raw in lines:
+        line = raw.replace("\t", "    ")
+        if not line:
+            wrapped.append("")
+            continue
+        while len(line) > 92:
+            wrapped.append(line[:92])
+            line = "  " + line[92:]
+        wrapped.append(line)
+
+    pages = [
+        wrapped[i : i + lines_per_page]
+        for i in range(0, max(len(wrapped), 1), lines_per_page)
+    ]
+
+    objects: list[bytes] = []
+    # 1: Catalog, 2: Pages, 3: Font (Helvetica)
+    page_ids = [4 + 2 * i for i in range(len(pages))]
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode("ascii"))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+
+    for i, page_lines in enumerate(pages):
+        content_id = 4 + 2 * i + 1
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>".encode("ascii")
+        )
+        stream_cmds = ["BT", "/F1 9 Tf", "40 800 Td", "13 TL"]
+        for ln in page_lines:
+            stream_cmds.append(f"({_pdf_escape(ln)}) Tj T*")
+        stream_cmds.append("ET")
+        stream_bytes = ("\n".join(stream_cmds) + "\n").encode("latin-1")
+        objects.append(
+            f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"endstream"
+        )
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = [0]
+    for idx, obj in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(obj)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
+
+
+def _plain_lines_for_pdf(
+    result: ScanResult, show_values: bool = False, include_footer: bool = True
+) -> list[str]:
+    counts = _counts(result)
+    lines = [
+        f"SourceLint Report (v{__version__})",
+        "=" * 78,
+        f"Disclaimer: {DISCLAIMER}",
+        "",
+        f"Target    : {result.target}",
+        f"Generated : {result.started_at} ({result.duration_s:.2f} s, 100% offline)",
+        f"Scanned   : {len(result.files)} file(s), {result.n_sheets} sheet(s), "
+        f"{result.n_numeric_columns} numeric column(s)",
+        f"Summary   : HIGH {counts.get(Severity.HIGH, 0)}, WARN {counts.get(Severity.WARN, 0)}, "
+        f"INFO {counts.get(Severity.INFO, 0)}",
+        f"Raw values: {'shown' if show_values else 'redacted (rerun with --show-values)'}",
+        "",
+        "Findings",
+        "-" * 78,
+    ]
+    if not result.findings:
+        lines.append("No anomalies were flagged.")
+    else:
+        for idx, f in enumerate(result.findings, start=1):
+            lines.append(
+                f"{idx}. [{f.rule_id}] {f.severity.label} | {f.location.describe()}"
+            )
+            lines.append(f"   Summary: {f.message}")
+            for rel in f.related:
+                lines.append(f"   Related: {rel.describe()}")
+            if show_values and f.evidence:
+                ev = ", ".join(f"{k}={_fmt_value(v)}" for k, v in f.evidence.items())
+                lines.append(f"   Values : {ev}")
+            lines.append(f"   Action : {f.recommendation}")
+            lines.append("")
+    if result.warnings:
+        lines += ["Warnings", "-" * 78] + [f"- {w}" for w in result.warnings] + [""]
+    if include_footer:
+        lines += ["-" * 78, AUDIT_FOOTER]
+    return lines
+
+
+def render_pdf(
+    result: ScanResult, show_values: bool = False, include_footer: bool = True
+) -> bytes:
+    """Render a standalone offline PDF report as bytes.
+
+    Uses WeasyPrint if installed, else a local headless Chromium/Edge browser
+    to preserve full HTML styling, else a built-in pure-Python PDF 1.4 writer.
+    """
+    html_text = render_html(result, show_values, include_footer)
+
+    # 1. Optional WeasyPrint
+    try:
+        import weasyprint  # type: ignore[import-not-found]
+
+        return bytes(weasyprint.HTML(string=html_text).write_pdf())
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 2. Local headless Edge/Chrome (100% offline, file:// only)
+    browser = _find_local_browser()
+    if browser:
+        try:
+            with tempfile.TemporaryDirectory(prefix="sourcelint_pdf_") as tmp:
+                tmp_path = Path(tmp)
+                html_file = tmp_path / "report.html"
+                pdf_file = tmp_path / "report.pdf"
+                html_file.write_text(html_text, encoding="utf-8")
+                cmd = [
+                    browser,
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-pdf-header-footer",
+                    f"--print-to-pdf={pdf_file}",
+                    html_file.as_uri(),
+                ]
+                subprocess.run(
+                    cmd,
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                )
+                if pdf_file.is_file() and pdf_file.stat().st_size > 0:
+                    return pdf_file.read_bytes()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 3. Pure-Python PDF 1.4 fallback
+    return _minimal_pdf_bytes(_plain_lines_for_pdf(result, show_values, include_footer))
+
+
 def write_report(
     result: ScanResult,
     path: str | Path,
@@ -303,12 +507,15 @@ def write_report(
     """Write a report to ``path``; format inferred from the suffix unless ``fmt`` is given."""
     p = Path(path)
     kind = (fmt or p.suffix.lstrip(".") or "md").lower()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "pdf":
+        p.write_bytes(render_pdf(result, show_values, include_footer))
+        return p
     if kind in ("html", "htm"):
         text = render_html(result, show_values, include_footer)
     elif kind == "json":
         text = render_json(result, show_values)
     else:
         text = render_markdown(result, show_values, include_footer)
-    p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text, encoding="utf-8")
     return p

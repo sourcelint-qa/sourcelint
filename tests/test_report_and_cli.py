@@ -129,6 +129,32 @@ def test_cli_reports_redaction_and_exit_codes(tmp_path: Path) -> None:
     assert AUDIT_FOOTER not in shown_text
 
 
+def test_cli_pdf_export_and_fallback(tmp_path: Path) -> None:
+    from sourcelint.report import _minimal_pdf_bytes, _plain_lines_for_pdf
+
+    fixtures_dir = tmp_path / "fixtures"
+    generate_fixtures(fixtures_dir)
+    pdf_path = tmp_path / "report.pdf"
+
+    rc = main([
+        "scan",
+        str(fixtures_dir),
+        "--out", str(tmp_path / "report.md"),
+        "--pdf", str(pdf_path),
+        "--quiet",
+    ])
+    assert rc == 0
+    pdf_bytes = pdf_path.read_bytes()
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert b"%%EOF" in pdf_bytes
+
+    # Also verify pure-Python fallback produces valid PDF 1.4
+    result = scan(fixtures_dir)
+    fallback = _minimal_pdf_bytes(_plain_lines_for_pdf(result))
+    assert fallback.startswith(b"%PDF-1.4")
+    assert b"%%EOF" in fallback
+
+
 def test_cli_missing_path_returns_2(tmp_path: Path) -> None:
     rc = main(["scan", str(tmp_path / "nope"), "--quiet"])
     assert rc == 2

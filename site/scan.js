@@ -1,12 +1,9 @@
-/* SourceLint In-Browser Scanner (Pyodide WebAssembly)
- * 100% local execution: file bytes are written only to Pyodide's in-memory
- * virtual filesystem and wiped immediately after scanning or on Clear All Data.
+/* SourceLint In-Browser Scanner UI (delegates all Pyodide WebAssembly work
+ * to site/worker.js so the main browser tab stays 100% responsive).
  */
 (function () {
   "use strict";
 
-  var PYODIDE_INDEX = "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/";
-  var PYODIDE_SCRIPT = PYODIDE_INDEX + "pyodide.js";
   var SUPPORTED_EXTS = [".xlsx", ".xlsm", ".xls", ".csv", ".tsv"];
 
   function tr(key, vars) {
@@ -38,84 +35,25 @@
   var findingsContainer = document.getElementById("findings-container");
   var cleanFilesContainer = document.getElementById("clean-files-container");
   var warningsContainer = document.getElementById("warnings-container");
+  var dlPdfBtn = document.getElementById("dl-pdf-btn");
   var dlMdBtn = document.getElementById("dl-md-btn");
   var dlHtmlBtn = document.getElementById("dl-html-btn");
   var dlJsonBtn = document.getElementById("dl-json-btn");
 
   // Local state (in-memory only)
   var selectedFiles = new Map(); // safeName -> File
-  var pyodideInstance = null;
+  var worker = null;
+  var engineReady = false;
   var engineLoadingPromise = null;
   var engineStatusKey = "scan.engine.idle";
   var engineStatusVars = null;
   var engineBtnKey = "scan.engine.btn";
-  var lastReports = null; // { markdown, html, json }
+  var lastReports = null;
   var lastPayload = null;
   var hasCachedResult = false;
   var isScanning = false;
-
-  // Python bridge executed inside Pyodide WebAssembly
-  var PYTHON_BRIDGE = [
-    "import json, shutil",
-    "from pathlib import Path",
-    "from sourcelint import __version__, scan",
-    "from sourcelint.models import Severity",
-    "from sourcelint.report import render_html, render_json, render_markdown",
-    "",
-    "_LAST_RESULT = None",
-    "",
-    "def _serialize_result(result, redact=True):",
-    "    show_values = not bool(redact)",
-    "    md_text = render_markdown(result, show_values=show_values)",
-    "    html_text = render_html(result, show_values=show_values)",
-    "    json_text = render_json(result, show_values=show_values)",
-    "    counts = {'high': 0, 'warn': 0, 'info': 0}",
-    "    flagged_files = set()",
-    "    for f in result.findings:",
-    "        counts[f.severity.value] = counts.get(f.severity.value, 0) + 1",
-    "        if f.severity is not Severity.INFO:",
-    "            flagged_files.add(f.location.file)",
-    "    clean_files = [fn for fn in result.files if fn not in flagged_files]",
-    "    findings_out = []",
-    "    for f in result.findings:",
-    "        item = f.to_dict(include_evidence=show_values)",
-    "        item['location_text'] = f.location.describe()",
-    "        item['related_texts'] = [r.describe() for r in f.related]",
-    "        findings_out.append(item)",
-    "    return json.dumps({",
-    "        'version': __version__,",
-    "        'duration_s': round(result.duration_s, 3),",
-    "        'files': result.files,",
-    "        'clean_files': clean_files,",
-    "        'n_sheets': result.n_sheets,",
-    "        'n_columns': result.n_columns,",
-    "        'n_numeric_columns': result.n_numeric_columns,",
-    "        'counts': counts,",
-    "        'findings': findings_out,",
-    "        'warnings': result.warnings,",
-    "        'redact': bool(redact),",
-    "        'reports': {'markdown': md_text, 'html': html_text, 'json': json_text},",
-    "    }, default=str)",
-    "",
-    "def _sl_run_scan(scan_dir, redact=True):",
-    "    global _LAST_RESULT",
-    "    try:",
-    "        res = scan(scan_dir)",
-    "        _LAST_RESULT = res",
-    "        return _serialize_result(res, redact=redact)",
-    "    finally:",
-    "        shutil.rmtree(scan_dir, ignore_errors=True)",
-    "",
-    "def _sl_rerender(redact=True):",
-    "    if _LAST_RESULT is None:",
-    "        return ''",
-    "    return _serialize_result(_LAST_RESULT, redact=redact)",
-    "",
-    "def _sl_clear_state():",
-    "    global _LAST_RESULT",
-    "    _LAST_RESULT = None",
-    "    shutil.rmtree('/tmp/sourcelint_scan', ignore_errors=True)",
-  ].join("\n");
+  var nextReqId = 1;
+  var pendingRequests = new Map(); // id -> { resolve, reject }
 
   function setStatus(state, key, vars) {
     engineDot.className = "status-dot status-" + state;
@@ -166,68 +104,67 @@
     return name.replace(/[^a-zA-Z0-9._\- ()]/g, "_").replace(/^\.+/, "_") || "file.csv";
   }
 
-  function loadScriptOnce(src) {
+  function ensureWorker() {
+    if (worker) return worker;
+    worker = new Worker("./worker.js");
+    worker.onmessage = function (event) {
+      var msg = event.data || {};
+      if (msg.type === "status") {
+        setStatus(msg.state, msg.key, msg.vars);
+        return;
+      }
+      var pending = pendingRequests.get(msg.id);
+      if (!pending) return;
+      pendingRequests.delete(msg.id);
+      if (msg.type === "error") {
+        pending.reject(new Error(msg.message || "Worker error"));
+      } else {
+        pending.resolve(msg);
+      }
+    };
+    worker.onerror = function (err) {
+      var message = err && err.message ? err.message : "Background worker crashed.";
+      pendingRequests.forEach(function (p) {
+        p.reject(new Error(message));
+      });
+      pendingRequests.clear();
+      worker = null;
+      engineReady = false;
+      engineLoadingPromise = null;
+      setEngineBtn("scan.engine.retry_btn", false);
+      setStatus("error", "scan.engine.error");
+    };
+    return worker;
+  }
+
+  function postWorker(payload, transferables) {
+    var w = ensureWorker();
+    var id = nextReqId++;
+    payload.id = id;
     return new Promise(function (resolve, reject) {
-      if (typeof window.loadPyodide === "function") {
-        resolve();
-        return;
+      pendingRequests.set(id, { resolve: resolve, reject: reject });
+      if (transferables && transferables.length > 0) {
+        w.postMessage(payload, transferables);
+      } else {
+        w.postMessage(payload);
       }
-      var existing = document.querySelector('script[data-pyodide="true"]');
-      if (existing) {
-        existing.addEventListener("load", resolve, { once: true });
-        existing.addEventListener("error", function () {
-          reject(new Error("Failed to load Pyodide runtime script."));
-        }, { once: true });
-        return;
-      }
-      var s = document.createElement("script");
-      s.src = src;
-      s.async = true;
-      s.setAttribute("data-pyodide", "true");
-      s.onload = resolve;
-      s.onerror = function () {
-        reject(new Error("Failed to load Pyodide runtime from CDN."));
-      };
-      document.head.appendChild(s);
     });
   }
 
   async function ensureEngine() {
-    if (pyodideInstance) return pyodideInstance;
+    if (engineReady && worker) return;
     if (engineLoadingPromise) return engineLoadingPromise;
 
     engineLoadingPromise = (async function () {
       showError("");
       setEngineBtn("scan.engine.loading_btn", true);
       setStatus("loading", "scan.engine.loading_wasm");
-
       try {
-        await loadScriptOnce(PYODIDE_SCRIPT);
-        var pyodide = await window.loadPyodide({ indexURL: PYODIDE_INDEX });
-
-        setStatus("loading", "scan.engine.loading_pkgs");
-        await pyodide.loadPackage(["numpy", "scipy", "micropip"]);
-
-        setStatus("loading", "scan.engine.loading_sl");
-        var manifestResp = await fetch("./assets/manifest.json", { cache: "no-cache" });
-        if (!manifestResp.ok) {
-          throw new Error("Could not load ./assets/manifest.json (" + manifestResp.status + ")");
-        }
-        var manifest = await manifestResp.json();
-        var wheelUrl = new URL("./assets/wheels/" + manifest.wheel, window.location.href).href;
-
-        var micropip = pyodide.pyimport("micropip");
-        await micropip.install(["openpyxl", "xlrd"]);
-        await micropip.install(wheelUrl, { deps: false });
-        micropip.destroy();
-
-        pyodide.runPython(PYTHON_BRIDGE);
-        pyodideInstance = pyodide;
-
-        setStatus("ready", "scan.engine.ready", { version: manifest.version });
+        await postWorker({ type: "init" });
+        engineReady = true;
         setEngineBtn("scan.engine.ready_btn", true);
-        return pyodide;
       } catch (err) {
+        engineReady = false;
         engineLoadingPromise = null;
         setEngineBtn("scan.engine.retry_btn", false);
         setStatus("error", "scan.engine.error");
@@ -284,7 +221,7 @@
       showError(tr("scan.err.skipped", { files: skipped.join(", ") }));
     }
     renderFileList();
-    if (selectedFiles.size > 0 && !pyodideInstance && !engineLoadingPromise) {
+    if (selectedFiles.size > 0 && !engineReady && !engineLoadingPromise) {
       ensureEngine().catch(function () {});
     }
   }
@@ -411,37 +348,39 @@
   }
 
   async function runScan() {
-    if (selectedFiles.size === 0) return;
+    if (selectedFiles.size === 0 || isScanning) return;
     showError("");
     isScanning = true;
     runScanBtn.disabled = true;
+    runScanBtn.classList.add("is-busy");
     runScanBtn.textContent = tr("scan.running");
 
     try {
-      var pyodide = await ensureEngine();
-      var scanDir = "/tmp/sourcelint_scan";
-      pyodide.runPython(
-        "import shutil, os; shutil.rmtree('/tmp/sourcelint_scan', ignore_errors=True); os.makedirs('/tmp/sourcelint_scan', exist_ok=True)"
-      );
+      await ensureEngine();
 
       var entries = Array.from(selectedFiles.entries());
+      var filePayloads = [];
+      var transferables = [];
       for (var i = 0; i < entries.length; i++) {
         var name = entries[i][0];
         var file = entries[i][1];
         var buf = await file.arrayBuffer();
-        pyodide.FS.writeFile(scanDir + "/" + name, new Uint8Array(buf));
+        filePayloads.push({ name: name, buffer: buf });
+        transferables.push(buf);
       }
 
-      var runFn = pyodide.globals.get("_sl_run_scan");
-      var rawJson = runFn(scanDir, redactToggle.checked);
-      runFn.destroy();
-
-      var payload = JSON.parse(rawJson);
-      renderResults(payload);
+      var resp = await postWorker(
+        { type: "scan", files: filePayloads, redact: redactToggle.checked },
+        transferables
+      );
+      if (resp && resp.payload) {
+        renderResults(resp.payload);
+      }
     } catch (err) {
       showError(tr("scan.err.failed", { msg: err && err.message ? err.message : String(err) }));
     } finally {
       isScanning = false;
+      runScanBtn.classList.remove("is-busy");
       runScanBtn.disabled = selectedFiles.size === 0;
       runScanBtn.textContent = tr("scan.run");
     }
@@ -473,12 +412,8 @@
     warningsContainer.innerHTML = "";
     showError("");
     renderFileList();
-    if (pyodideInstance) {
-      try {
-        pyodideInstance.runPython("_sl_clear_state()");
-      } catch (_err) {
-        // Ignore cleanup errors
-      }
+    if (worker && engineReady && !isScanning) {
+      postWorker({ type: "clear" }).catch(function () {});
     }
   }
 
@@ -548,17 +483,53 @@
   });
 
   redactToggle.addEventListener("change", function () {
-    if (pyodideInstance && hasCachedResult) {
+    if (worker && engineReady && hasCachedResult && !isScanning) {
+      postWorker({ type: "rerender", redact: redactToggle.checked })
+        .then(function (resp) {
+          if (resp && resp.payload) {
+            renderResults(resp.payload);
+          }
+        })
+        .catch(function () {});
+    }
+  });
+
+  function exportPdfViaPrint(htmlDoc) {
+    var iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(iframe);
+
+    var cleanup = function () {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    };
+
+    iframe.onload = function () {
       try {
-        var rerender = pyodideInstance.globals.get("_sl_rerender");
-        var rawJson = rerender(redactToggle.checked);
-        rerender.destroy();
-        if (rawJson) {
-          renderResults(JSON.parse(rawJson));
+        var win = iframe.contentWindow;
+        if (win) {
+          win.focus();
+          win.onafterprint = cleanup;
+          win.print();
+          window.setTimeout(cleanup, 60000);
+          return;
         }
       } catch (_err) {
-        // Fallback: next scan will pick up the toggle
+        // Fall back below
       }
+      cleanup();
+    };
+    iframe.srcdoc = htmlDoc;
+  }
+
+  dlPdfBtn.addEventListener("click", function () {
+    if (lastReports && lastReports.html) {
+      exportPdfViaPrint(lastReports.html);
     }
   });
 

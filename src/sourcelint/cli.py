@@ -37,9 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("scan", help="scan a file or directory of Source Data")
     s.add_argument("path", type=Path, help=".xlsx/.xlsm/.xls/.csv/.tsv file or directory")
     s.add_argument("-o", "--out", type=Path, default=Path("sourcelint_report.md"),
-                   help="report path; format from suffix: .md (default), .html, .json")
+                   help="report path; format from suffix: .md (default), .html, .json, .pdf")
     s.add_argument("--html", type=Path, help="also write a static HTML report")
     s.add_argument("--json", type=Path, help="also write a JSON report")
+    s.add_argument("--pdf", type=Path, help="also write an offline PDF report")
     s.add_argument("--show-values", action="store_true",
                    help="include raw cell values in the report (redacted by default)")
     s.add_argument("--seeds", type=_seed_list, default=DEFAULT_SEEDS,
@@ -76,6 +77,8 @@ def _run_scan(args: argparse.Namespace) -> int:
         written.append(write_report(result, args.html, "html", args.show_values, footer))
     if args.json:
         written.append(write_report(result, args.json, "json", args.show_values, footer))
+    if args.pdf:
+        written.append(write_report(result, args.pdf, "pdf", args.show_values, footer))
 
     if not args.quiet:
         sevs = (Severity.HIGH, Severity.WARN, Severity.INFO)
