@@ -6,7 +6,28 @@
   <title>SourceLint — Pre-submission QA for Academic Source Data</title>
   <meta name="description" content="100% offline, zero-LLM, open-source CLI linter for academic manuscript Source Data (Excel/CSV). Catch placeholders, PRNG sequences, copy-shifted duplicates, and Excel formula anomalies before submission.">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=0.6.0">
+  <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM-readable summary">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SourceLint",
+    "applicationCategory": "DeveloperApplication",
+    "applicationSubCategory": "Research data quality assurance",
+    "operatingSystem": "Windows, macOS, Linux, Web browser",
+    "softwareVersion": "0.6.0",
+    "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "description": "Open-source, fully offline tool that checks manuscript Source Data (Excel and CSV) before journal submission for duplicated values, leftover seeded random numbers, GRIM/GRIMMER/SPRITE inconsistencies, summary-row mismatches, hidden or hardcoded spreadsheet cells, and journal checklist readiness.",
+    "keywords": "source data, research integrity, data quality, GRIM, GRIMMER, SPRITE, duplicate data, Excel, CSV, journal submission",
+    "downloadUrl": "https://pypi.org/project/sourcelint/",
+    "codeRepository": "https://github.com/sourcelint-qa/sourcelint",
+    "installUrl": "https://pypi.org/project/sourcelint/",
+    "email": "review@sourcelint.com"
+  }
+  </script>
 </head>
 <body data-page-title="title.index">
   <header class="site-header">
@@ -14,7 +35,7 @@
       <a class="brand" href="#">
         <img src="./favicon.svg" alt="" width="24" height="24">
         <span>SourceLint</span>
-        <span class="brand-version">v0.5</span>
+        <span class="brand-version">v0.6</span>
       </a>
       <div class="nav-right">
         <nav class="nav-links" aria-label="Primary">
@@ -198,7 +219,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
         <div class="report-frame" role="region" aria-label="Sample SourceLint HTML report">
           <div class="report-chrome">
             <span data-i18n="sample.chrome.left">sourcelint_report.html — local static file</span>
-            <span data-i18n="sample.chrome.right">SourceLint v0.5.0 · 0.29 s · 100% offline</span>
+            <span data-i18n="sample.chrome.right">SourceLint v0.6.0 · 0.29 s · 100% offline</span>
           </div>
           <div class="report-body">
             <div class="disclaimer-box" data-i18n-html="disclaimer.html">
@@ -414,7 +435,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     </div>
   </footer>
 
-  <script src="./i18n.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./i18n.js?v=0.6.0" defer></script>
+  <script src="./app.js?v=0.6.0" defer></script>
 </body>
 </html>

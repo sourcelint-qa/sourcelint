@@ -36,8 +36,8 @@ DISCLAIMER = (
 AUDIT_FOOTER = (
     "Need an independent second look? Labs that want a confidential, expert human review "
     "of flagged items - delivered as an offline report or via read-only VDI access - can "
-    "reach out for a pre-submission audit (see the \"Pre-submission audit\" section of the "
-    "SourceLint README)."
+    "reach out for a pre-submission audit at review@sourcelint.com (see the "
+    "\"Pre-submission Audit\" section of the SourceLint README)."
 )
 
 _SEVERITIES = (Severity.HIGH, Severity.WARN, Severity.INFO)

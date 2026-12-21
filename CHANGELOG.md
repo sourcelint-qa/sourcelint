@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 — 2026-12-20
+
+### Added
+- **MCP server for AI agents**: `pip install "sourcelint[mcp]"` and run `sourcelint-mcp`
+  (stdio). Tools: `scan_source_data`, `list_rules`, `explain_rule`, `write_report`.
+  Works with MCP Python SDK 1.x and 2.x; requires Python >= 3.10 for the extra only.
+- `sourcelint.agent_tools`: framework-independent JSON wrappers for tool-calling integrations.
+- Agent and discovery docs: `AGENTS.md`, `llms.txt` (repo and site), `CITATION.cff`,
+  MCP registry `server.json`, schema.org metadata on the site.
+- Expert review contact (review@sourcelint.com) in the README and every report footer.
+
+### Changed
+- Browser site assets are versioned (`?v=`) to avoid stale cached scripts after deploys;
+  `scripts/build_site_wheel.py` keeps these and the visible version labels in sync.
+- Expanded PyPI keywords, classifiers and project URLs.
+- Source distribution now includes `tests/generate_fixtures.py`, docs and agent files.
+
 ## 0.5.0 — 2026-12-20
 
 ### Added

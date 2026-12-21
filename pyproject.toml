@@ -4,21 +4,33 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sourcelint"
-version = "0.5.0"
-description = "Offline, zero-LLM pre-submission QA for manuscript Source Data (Excel/CSV)."
+version = "0.6.0"
+description = "Offline, zero-LLM pre-submission QA for manuscript Source Data (Excel/CSV): duplicates, seeded random numbers, GRIM/GRIMMER/SPRITE, hidden cells, journal checklists."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "SourceLint Maintainer", email = "review@sourcelint.com" }]
-keywords = ["research integrity", "reproducibility", "source data", "GRIM", "QA", "offline"]
+keywords = [
+    "research integrity", "reproducibility", "source data", "data quality", "QA", "offline",
+    "GRIM", "GRIMMER", "SPRITE", "duplicate detection", "excel", "spreadsheet", "csv",
+    "manuscript", "peer review", "nature", "journal submission",
+    "pseudorandom", "mcp", "ai agent",
+]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "Natural Language :: English",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Office/Business :: Financial :: Spreadsheet",
+    "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
     "numpy>=1.22",
@@ -28,15 +40,19 @@ dependencies = [
 
 [project.optional-dependencies]
 xls = ["xlrd>=2.0"]
+mcp = ["mcp>=1.2; python_version >= '3.10'"]
 dev = ["pytest>=7", "xlrd>=2.0"]
 
 [project.urls]
 Homepage = "https://github.com/sourcelint-qa/sourcelint"
 Repository = "https://github.com/sourcelint-qa/sourcelint"
 Issues = "https://github.com/sourcelint-qa/sourcelint/issues"
+Documentation = "https://github.com/sourcelint-qa/sourcelint/blob/main/docs/rules.md"
+Changelog = "https://github.com/sourcelint-qa/sourcelint/blob/main/CHANGELOG.md"
 
 [project.scripts]
 sourcelint = "sourcelint.cli:main"
+sourcelint-mcp = "sourcelint.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use SourceLint in your work, please cite it as below."
+title: "SourceLint: offline pre-submission QA for manuscript Source Data"
+type: software
+authors:
+  - name: "SourceLint Maintainers"
+    email: review@sourcelint.com
+version: 0.6.0
+date-released: 2026-12-20
+license: AGPL-3.0-or-later
+repository-code: "https://github.com/sourcelint-qa/sourcelint"
+url: "https://pypi.org/project/sourcelint/"
+abstract: >-
+  SourceLint is an open-source, fully offline Python tool that checks Excel and CSV
+  Source Data for data-integrity anomalies before journal submission, including
+  duplicated values, seeded pseudorandom sequences, GRIM/GRIMMER/SPRITE
+  inconsistencies, summary-row mismatches, and hidden or hardcoded spreadsheet cells.
+keywords:
+  - research integrity
+  - source data
+  - reproducibility
+  - data quality
+  - GRIM
+  - GRIMMER
+  - SPRITE
+  - duplicated data
+  - spreadsheet

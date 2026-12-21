@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.github.sourcelint-qa/sourcelint",
+  "title": "SourceLint",
+  "description": "Offline QA for manuscript Source Data (Excel/CSV): duplicates, GRIM/SPRITE, seeded random numbers.",
+  "websiteUrl": "https://github.com/sourcelint-qa/sourcelint",
+  "repository": {
+    "url": "https://github.com/sourcelint-qa/sourcelint",
+    "source": "github"
+  },
+  "version": "0.6.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "sourcelint",
+      "version": "0.6.0",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        { "type": "named", "name": "--from", "value": "sourcelint[mcp]==0.6.0" },
+        { "type": "positional", "value": "sourcelint-mcp" }
+      ],
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

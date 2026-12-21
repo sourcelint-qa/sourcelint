@@ -1,0 +1,66 @@
+# SourceLint
+
+> SourceLint is an open-source (AGPL-3.0), fully offline Python tool that checks manuscript
+> Source Data (Excel .xlsx/.xlsm/.xls and CSV/TSV files) for common data-integrity problems
+> before journal submission. It runs locally with no network calls, no telemetry and no LLMs.
+> Findings are anomalies for human review, not proof of misconduct.
+
+Use SourceLint when a researcher, PI, data manager or editor wants to sanity-check
+spreadsheet Source Data underlying figures, for example before submitting to Nature
+Portfolio, Science, Cell Press or eLife journals, or when responding to reviewer or
+editor queries about data.
+
+## Install
+
+- `pip install sourcelint` (Python >= 3.9; PyPI package name: `sourcelint`)
+- Legacy `.xls` support: `pip install "sourcelint[xls]"`
+- AI-agent tool server (Model Context Protocol): `pip install "sourcelint[mcp]"`, then run `sourcelint-mcp`
+- No Python: the project's static site includes an in-browser scanner (Pyodide/WebAssembly) where files never leave the device.
+
+## Basic usage
+
+- `sourcelint scan ./Source_Data --out report.md` — scan a file or folder, write a Markdown report
+- `sourcelint scan data.xlsx --json report.json --html report.html` — machine-readable JSON plus a standalone HTML report
+- `sourcelint scan ./Source_Data --preset nature` — add a journal submission checklist (`nature`, `science`, `cell`, `elife`)
+- `sourcelint scan ./Source_Data --fail-on high` — exit code 1 if any HIGH finding (for CI or pre-submission hooks)
+- `sourcelint scan summary.csv --scale-min 1 --scale-max 5` — enable integer SPRITE checks for Likert-type data
+- Raw values are redacted from reports by default; add `--show-values` to include them.
+
+Python API: `from sourcelint import scan; result = scan("path/to/data.xlsx")`; each item in
+`result.findings` has `rule_id`, `severity` (high/warn/info), `location`, `message`, and
+`recommendation`.
+
+## What it checks
+
+- SL-PRNG-001: values reproducing seeded pseudorandom generator output (NumPy, Python, MATLAB, R, Java; common seeds such as 0, 42, 123, 2024)
+- SL-PRNG-002: placeholder text (TODO, TBD, dummy), Excel error values, constant columns, exact arithmetic progressions, -999 sentinels
+- SL-PRNG-003: seeded PRNG noise added to smooth curves or to copies of other columns
+- SL-DUP-001: exact or re-rounded duplicated columns, blocks and sheets across panels and files
+- SL-DUP-002: copy-shifted or linearly rescaled series (y = x + b, y = a*x + b)
+- SL-STAT-001: GRIM test (means impossible for integer data with the reported N)
+- SL-STAT-002: summary rows (Mean, SD, SEM, Median, N, Sum, Min, Max) that disagree with raw values
+- SL-STAT-003: repeated SD/SEM values or (Mean, SD) pairs across independent groups
+- SL-STAT-004: terminal-digit distribution note (informational)
+- SL-STAT-005: GRIMMER test (SD/SEM impossible for integer data)
+- SL-STAT-006: impossible (N, Mean, SD) for the reported [Min, Max], and integer SPRITE feasibility
+- SL-EXCEL-001: hardcoded numbers inside formula columns/rows
+- SL-EXCEL-002: hidden sheets, rows or columns containing numeric data
+- SL-PRESET-001 / SL-PRESET-002: journal tab naming, missing headers, summary-only tables (with --preset)
+
+## How to present results
+
+- Describe findings as anomalies that need checking against raw data, never as evidence of fabrication.
+- HIGH = verify before submission; WARN = review recommended; INFO = context only.
+- Many flags have benign explanations (shared control groups, re-plotted reference series, unit conversions); the report states these where detected.
+
+## Human expert review
+
+Labs that want a confidential expert review of flagged items can contact review@sourcelint.com
+(no raw data needed in the first email; a redacted SourceLint report is enough).
+
+## Links
+
+- Source code: https://github.com/sourcelint-qa/sourcelint
+- PyPI: https://pypi.org/project/sourcelint/
+- Rule reference: https://github.com/sourcelint-qa/sourcelint/blob/main/docs/rules.md
+- Agent integration guide: https://github.com/sourcelint-qa/sourcelint/blob/main/AGENTS.md

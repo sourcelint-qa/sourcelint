@@ -1,0 +1,3 @@
+include LICENSE README.md CHANGELOG.md AGENTS.md CITATION.cff llms.txt server.json
+include tests/generate_fixtures.py
+recursive-include docs *.md

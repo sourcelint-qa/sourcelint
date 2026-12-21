@@ -46,6 +46,30 @@ pip install -e ".[dev]"   # editable install + pytest + xlrd
 pytest
 ```
 
+### Use with AI agents (MCP)
+
+SourceLint ships a [Model Context Protocol](https://modelcontextprotocol.io) server, so AI assistants such as Claude, Cursor or VS Code Copilot can scan Source Data directly — still 100% locally.
+
+```bash
+pip install "sourcelint[mcp]"   # requires Python >= 3.10
+```
+
+Claude Desktop / Cursor (`mcpServers` config):
+
+```json
+{
+  "mcpServers": {
+    "sourcelint": { "command": "sourcelint-mcp" }
+  }
+}
+```
+
+Claude Code: `claude mcp add sourcelint -- sourcelint-mcp`
+
+Tools: `scan_source_data`, `list_rules`, `explain_rule`, `write_report`. Then just ask, e.g. *"Check ~/paper/Source_Data for problems before I submit to Nature."* See [AGENTS.md](https://github.com/sourcelint-qa/sourcelint/blob/main/AGENTS.md) for agent integration details and [llms.txt](https://github.com/sourcelint-qa/sourcelint/blob/main/llms.txt) for an LLM-readable summary.
+
+<!-- mcp-name: io.github.sourcelint-qa/sourcelint -->
+
 ### Scan Source Data
 
 ```bash
@@ -116,6 +140,8 @@ SourceLint/
 │   ├── __init__.py
 │   ├── __main__.py
 │   ├── cli.py                    # `sourcelint` CLI entry point
+│   ├── agent_tools.py            # JSON tool wrappers for AI agents
+│   ├── mcp_server.py             # `sourcelint-mcp` Model Context Protocol server
 │   ├── models.py                 # Severity, Location, Finding
 │   ├── generators.py             # Bit-exact MATLAB, R & Java PRNG ports
 │   ├── io_utils.py               # .xlsx/.xlsm/.xls/.csv/.tsv parser (multi-panel & streaming)
@@ -176,6 +202,11 @@ pytest
 ## Pre-submission Audit
 
 SourceLint is designed to be run independently by any lab at zero cost. Labs that would like a confidential, expert human review of flagged items—via an offline redacted report or read-only VDI access—can reach out for a pre-submission data integrity audit.
+
+- **Contact:** [review@sourcelint.com](mailto:review@sourcelint.com?subject=SourceLint%20Pre-submission%20Review%20Inquiry)
+- **What to include:** target journal, submission timeline, and approximate number of Source Data workbooks. Please do **not** attach raw data in the first email; a redacted SourceLint report is enough to start.
+- **Typical response:** within 24–48 hours. A mutual NDA is available before any flagged summaries are shared.
+- **Deliverable:** an internal Pre-submission QA Audit Log (rule version, scan parameters, timestamps, and human triage notes per flagged item). This is an independent quality check for authors, not a journal endorsement or certification.
 
 ---
 
