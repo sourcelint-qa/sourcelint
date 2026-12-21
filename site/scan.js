@@ -25,6 +25,12 @@
   var runScanBtn = document.getElementById("run-scan-btn");
   var clearBtn = document.getElementById("clear-btn");
   var errorBanner = document.getElementById("error-banner");
+  var progressBox = document.getElementById("scan-progress");
+  var progressLabel = document.getElementById("scan-progress-label");
+  var progressPct = document.getElementById("scan-progress-pct");
+  var progressTrack = document.getElementById("scan-progress-track");
+  var progressFill = document.getElementById("scan-progress-fill");
+  var progressElapsed = document.getElementById("scan-progress-elapsed");
 
   var reportSection = document.getElementById("report-section");
   var reportTiming = document.getElementById("report-timing");
@@ -56,6 +62,61 @@
   var isScanning = false;
   var nextReqId = 1;
   var pendingRequests = new Map(); // id -> { resolve, reject }
+
+  // ---- Scan progress bar ------------------------------------------------
+  var progressState = { frac: 0, stage: "engine", vars: null, indeterminate: true };
+  var progressStart = 0;
+  var progressTimer = null;
+
+  function renderProgress() {
+    if (!progressBox) return;
+    var st = progressState;
+    progressLabel.textContent = tr("scan.progress." + st.stage, st.vars || {});
+    var pct = Math.round(st.frac * 100);
+    progressBox.classList.toggle("is-indeterminate", st.indeterminate);
+    progressFill.style.width = st.indeterminate ? "" : pct + "%";
+    progressPct.textContent = st.indeterminate ? "" : pct + "%";
+    progressTrack.setAttribute("aria-valuenow", st.indeterminate ? "0" : String(pct));
+    var secs = progressStart ? Math.floor((Date.now() - progressStart) / 1000) : 0;
+    progressElapsed.textContent = tr("scan.progress.elapsed", { s: secs });
+  }
+
+  function setProgress(stage, frac, vars, indeterminate) {
+    progressState.stage = stage;
+    progressState.vars = vars || null;
+    progressState.indeterminate = Boolean(indeterminate);
+    if (!indeterminate) {
+      // never move backwards within a scan
+      progressState.frac = Math.max(progressState.frac, Math.min(1, frac || 0));
+    }
+    renderProgress();
+  }
+
+  function startProgress() {
+    if (!progressBox) return;
+    progressState = { frac: 0, stage: "engine", vars: null, indeterminate: true };
+    progressStart = Date.now();
+    progressBox.hidden = false;
+    renderProgress();
+    if (progressTimer) window.clearInterval(progressTimer);
+    progressTimer = window.setInterval(renderProgress, 1000);
+  }
+
+  function stopProgress(success) {
+    if (!progressBox) return;
+    if (progressTimer) {
+      window.clearInterval(progressTimer);
+      progressTimer = null;
+    }
+    if (success) {
+      setProgress("done", 1, null, false);
+      window.setTimeout(function () {
+        if (!isScanning) progressBox.hidden = true;
+      }, 1200);
+    } else {
+      progressBox.hidden = true;
+    }
+  }
 
   function setStatus(state, key, vars) {
     engineDot.className = "status-dot status-" + state;
@@ -113,6 +174,10 @@
       var msg = event.data || {};
       if (msg.type === "status") {
         setStatus(msg.state, msg.key, msg.vars);
+        return;
+      }
+      if (msg.type === "progress") {
+        if (isScanning) setProgress(msg.stage, msg.frac, msg.vars, false);
         return;
       }
       var pending = pendingRequests.get(msg.id);
@@ -459,10 +524,13 @@
     runScanBtn.disabled = true;
     runScanBtn.classList.add("is-busy");
     runScanBtn.textContent = tr("scan.running");
+    startProgress();
+    var scanOk = false;
 
     try {
       await ensureEngine();
 
+      setProgress("read", 0, null, true);
       var entries = Array.from(selectedFiles.entries());
       var filePayloads = [];
       var transferables = [];
@@ -485,11 +553,13 @@
       );
       if (resp && resp.payload) {
         renderResults(resp.payload);
+        scanOk = true;
       }
     } catch (err) {
       showError(tr("scan.err.failed", { msg: err && err.message ? err.message : String(err) }));
     } finally {
       isScanning = false;
+      stopProgress(scanOk);
       runScanBtn.classList.remove("is-busy");
       runScanBtn.disabled = selectedFiles.size === 0;
       runScanBtn.textContent = tr("scan.run");
@@ -534,6 +604,7 @@
       engineStatus.textContent = tr(engineStatusKey, engineStatusVars);
       loadEngineBtn.textContent = tr(engineBtnKey);
       runScanBtn.textContent = tr(isScanning ? "scan.running" : "scan.run");
+      if (progressBox && !progressBox.hidden) renderProgress();
       if (lastPayload) {
         renderResults(lastPayload);
       }

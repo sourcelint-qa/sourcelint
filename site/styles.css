@@ -1110,6 +1110,84 @@ details.more-findings > summary {
   margin-bottom: 1.4rem;
 }
 
+/* Scan progress bar */
+.scan-progress {
+  margin-top: 1rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.scan-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.86rem;
+}
+
+.scan-progress-label {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.scan-progress-pct {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.scan-progress-track {
+  position: relative;
+  height: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.scan-progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.scan-progress.is-indeterminate .scan-progress-fill {
+  width: 35%;
+  position: absolute;
+  left: -35%;
+  animation: scan-progress-slide 1.3s ease-in-out infinite;
+}
+
+@keyframes scan-progress-slide {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}
+
+.scan-progress-elapsed {
+  margin-top: 0.35rem;
+  font-size: 0.76rem;
+  color: var(--text-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-progress-fill { transition: none; }
+  .scan-progress.is-indeterminate .scan-progress-fill {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.35;
+  }
+}
+
 @media (max-width: 520px) {
   .inquiry-grid {
     grid-template-columns: 1fr;

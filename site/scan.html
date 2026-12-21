@@ -14,7 +14,7 @@
       <a class="brand" href="./index.html">
         <img src="./favicon.svg" alt="" width="24" height="24">
         <span>SourceLint</span>
-        <span class="brand-version">v0.3</span>
+        <span class="brand-version">v0.5</span>
       </a>
       <div class="nav-right">
         <nav class="nav-links" aria-label="Primary">
@@ -105,6 +105,25 @@
             <button id="run-scan-btn" class="btn btn-primary" type="button" data-i18n="scan.run">
               Run Local Scan
             </button>
+          </div>
+
+          <div id="scan-progress" class="scan-progress" hidden>
+            <div class="scan-progress-head">
+              <span id="scan-progress-label" class="scan-progress-label"></span>
+              <span id="scan-progress-pct" class="scan-progress-pct"></span>
+            </div>
+            <div
+              id="scan-progress-track"
+              class="scan-progress-track"
+              role="progressbar"
+              aria-label="Scan progress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <div id="scan-progress-fill" class="scan-progress-fill"></div>
+            </div>
+            <div id="scan-progress-elapsed" class="scan-progress-elapsed"></div>
           </div>
         </div>
 

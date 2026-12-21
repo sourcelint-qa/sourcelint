@@ -22,15 +22,28 @@ Journals such as *Nature*, *Science*, and *Cell* increasingly require authors to
 
 ### Install
 
+Requires Python >= 3.9.
+
 ```bash
-# From source (Python >= 3.9)
-pip install -e .
+# Recommended: install from PyPI
+pip install sourcelint
 
-# Optional legacy .xls support
-pip install -e ".[xls]"
+# Optional: legacy .xls support
+pip install "sourcelint[xls]"
 
-# Development & test dependencies
-pip install -e ".[dev]"
+# Latest unreleased version straight from GitHub
+pip install "sourcelint @ git+https://github.com/sourcelint-qa/sourcelint.git"
+```
+
+No Python? The static site in [`site/`](https://github.com/sourcelint-qa/sourcelint/tree/main/site) includes an in-browser scanner (`scan.html`) that runs the same engine locally via WebAssembly once the site is served.
+
+### Development setup
+
+```bash
+git clone https://github.com/sourcelint-qa/sourcelint.git
+cd sourcelint
+pip install -e ".[dev]"   # editable install + pytest + xlrd
+pytest
 ```
 
 ### Scan Source Data
@@ -70,7 +83,7 @@ sourcelint scan ./Source_Data --out report.md --fail-on high
 
 ## What SourceLint Checks
 
-See [docs/rules.md](docs/rules.md) for full trigger logic and benign false-positive notes for every rule.
+See [docs/rules.md](https://github.com/sourcelint-qa/sourcelint/blob/main/docs/rules.md) for full trigger logic and benign false-positive notes for every rule.
 
 | Rule ID | Severity | Module | What it detects |
 |---|---|---|---|
@@ -106,7 +119,8 @@ SourceLint/
 │   ├── models.py                 # Severity, Location, Finding
 │   ├── generators.py             # Bit-exact MATLAB, R & Java PRNG ports
 │   ├── io_utils.py               # .xlsx/.xlsm/.xls/.csv/.tsv parser (multi-panel & streaming)
-│   ├── scanner.py                # Scan orchestration & fault isolation
+│   ├── scanner.py                # Scan orchestration, progress callbacks & fault isolation
+│   ├── presets.py                # Journal checklist presets (Nature, Science, Cell Press, eLife)
 │   ├── report.py                 # Standalone Markdown, HTML, JSON, PDF reports
 │   └── detectors/
 │       ├── __init__.py
@@ -114,13 +128,17 @@ SourceLint/
 │       ├── prng_index.py         # Ordinal-pattern (Lehmer) & diff2 PRNG search index
 │       ├── duplication.py        # Rolling-hash cross-sheet / cross-file duplicates
 │       ├── excel.py              # Formula/hardcoded mix & hidden data checks
-│       └── stats.py              # Summary row verification, GRIM & terminal digits
+│       └── stats.py              # Summary rows, GRIM, GRIMMER, SPRITE & terminal digits
 └── tests/
     ├── generate_fixtures.py      # Synthetic fixtures with planted anomalies
     ├── test_io.py
     ├── test_prng.py
     ├── test_duplication.py
+    ├── test_excel.py
     ├── test_stats.py
+    ├── test_multipanel.py
+    ├── test_presets.py
+    ├── test_wasm_compat.py       # Pyodide / 32-bit numpy compatibility
     └── test_report_and_cli.py
 ```
 
@@ -128,7 +146,7 @@ SourceLint/
 
 ## Performance Benchmark & Roadmap
 
-### Performance (v0.3.0)
+### Performance (v0.5.0)
 
 - **Typical manuscript Source Data package** (5–20 sheets, 20–100 numeric columns): **1–3 seconds** on a standard laptop CPU (streaming `read_only=True` `.xlsx` parsing with automatic blank-tail trimming and 50,000-row sheet cap).
 - **PRNG scanning** uses an O(1) bucketed ordinal-pattern (Lehmer-code) index across 12 NumPy/Python/MATLAB/R/Java generator families × 10,000 draws per seed, plus a second-difference (`diff2`) index for additive PRNG noise (`SL-PRNG-003`).
@@ -163,4 +181,4 @@ SourceLint is designed to be run independently by any lab at zero cost. Labs tha
 
 ## License
 
-Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE).
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](https://github.com/sourcelint-qa/sourcelint/blob/main/LICENSE).

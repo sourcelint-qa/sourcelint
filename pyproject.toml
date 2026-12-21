@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sourcelint"
-version = "0.3.0"
+version = "0.5.0"
 description = "Offline, zero-LLM pre-submission QA for manuscript Source Data (Excel/CSV)."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -61,24 +61,73 @@ def _safe(name: str, fn: Callable[[], list[Finding]], warnings: list[str]) -> li
         return []
 
 
-def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
+#: Signature of the optional progress callback: ``(fraction 0..1, stage, info)``.
+ProgressCallback = Callable[[float, str, dict], None]
+
+
+def scan(
+    path: str | Path,
+    config: ScanConfig | None = None,
+    progress: ProgressCallback | None = None,
+) -> ScanResult:
     """Scan a Source Data file or directory and return all findings.
 
     Args:
         path: A ``.xlsx``/``.xlsm``/``.xls``/``.csv``/``.tsv`` file or a directory
             (scanned recursively).
         config: Optional :class:`ScanConfig`.
+        progress: Optional callback receiving ``(fraction, stage, info)`` updates,
+            where ``stage`` is one of ``load``, ``index``, ``sheet``, ``dup``,
+            ``summary``, ``excel``, ``preset`` or ``done``. Callback errors are ignored.
     """
     cfg = config or ScanConfig()
     if cfg.preset:
         get_preset(cfg.preset)  # validate early
+
+    def report(frac: float, stage: str, **info: object) -> None:
+        if progress is None:
+            return
+        try:
+            progress(max(0.0, min(1.0, float(frac))), stage, info)
+        except Exception:  # noqa: BLE001 - progress UI must never break a scan
+            pass
+
     t0 = time.perf_counter()
     started = datetime.now().astimezone().isoformat(timespec="seconds")
+    report(0.0, "load")
     loaded = load_sources(path)
     warnings = list(loaded.warnings)
     findings: list[Finding] = []
 
-    for sheet in loaded.sheets:
+    n_sheets = len(loaded.sheets)
+    weights = [
+        max(1, sum(c.n_numeric for c in s.numeric_columns())) for s in loaded.sheets
+    ]
+    total_weight = float(sum(weights)) or 1.0
+
+    if progress is not None and any(w > 1 for w in weights):
+        # Build the (cached) PRNG reference indexes up front so the first sheet
+        # does not appear to stall while they are generated.
+        report(0.12, "index")
+        try:
+            from .detectors.prng_index import WINDOW, default_diff2_index, default_index
+
+            default_index(tuple(cfg.seeds), max(int(cfg.prng_stream_length), WINDOW + 1))
+            default_diff2_index(tuple(cfg.seeds), max(int(cfg.prng_stream_length), WINDOW + 3))
+        except Exception:  # noqa: BLE001 - detectors will rebuild/report on their own
+            pass
+
+    SHEET_START, SHEET_END = 0.20, 0.78
+    done_weight = 0.0
+    for si, sheet in enumerate(loaded.sheets):
+        report(
+            SHEET_START + (SHEET_END - SHEET_START) * done_weight / total_weight,
+            "sheet",
+            current=si + 1,
+            total=n_sheets,
+            name=sheet.sheet or sheet.file,
+        )
+        done_weight += weights[si]
         where = f"{sheet.file}:{sheet.sheet or 'csv'}"
         findings += _safe(f"placeholders@{where}", lambda: prng.detect_placeholders(sheet), warnings)
         findings += _safe(
@@ -138,6 +187,7 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
             warnings,
         )
 
+    report(SHEET_END, "dup")
     findings += _safe(
         "duplication",
         lambda: duplication.detect_duplication(
@@ -149,12 +199,14 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
         ),
         warnings,
     )
+    report(0.88, "summary")
     findings += _safe(
         "repeated-summary",
         lambda: stats.check_repeated_summary_values(loaded.sheets),
         warnings,
     )
 
+    report(0.90, "excel")
     seen_excel: set[tuple[str, Path]] = set()
     for sheet in loaded.sheets:
         if sheet.path.suffix.lower() in (".xlsx", ".xlsm"):
@@ -168,6 +220,7 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
                 )
 
     if cfg.preset:
+        report(0.97, "preset")
         preset_key = cfg.preset
         findings += _safe(
             f"preset@{preset_key}",
@@ -177,6 +230,7 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
         findings = apply_preset_adjustments(findings, preset_key)
 
     findings.sort(key=lambda f: f.sort_key())
+    report(1.0, "done")
     return ScanResult(
         target=str(path),
         files=loaded.files,

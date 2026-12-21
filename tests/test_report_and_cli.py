@@ -202,6 +202,29 @@ def test_cli_missing_path_returns_2(tmp_path: Path) -> None:
     assert rc == 2
 
 
+def test_scan_progress_callback_is_monotonic_and_robust(tmp_path: Path) -> None:
+    fixtures_dir = tmp_path / "fixtures"
+    generate_fixtures(fixtures_dir)
+    events: list[tuple[float, str, dict]] = []
+    result = scan(fixtures_dir, progress=lambda f, s, i: events.append((f, s, dict(i))))
+    fracs = [e[0] for e in events]
+    stages = [e[1] for e in events]
+    assert stages[0] == "load" and stages[-1] == "done"
+    assert fracs == sorted(fracs) and fracs[-1] == 1.0
+    assert all(0.0 <= f <= 1.0 for f in fracs)
+    sheet_events = [e for e in events if e[1] == "sheet"]
+    assert len(sheet_events) == result.n_sheets
+    assert sheet_events[-1][2]["current"] == sheet_events[-1][2]["total"] == result.n_sheets
+    assert {"dup", "excel"} <= set(stages)
+
+    # A failing callback must never break the scan
+    def boom(_f: float, _s: str, _i: dict) -> None:
+        raise RuntimeError("ui crashed")
+
+    again = scan(fixtures_dir, progress=boom)
+    assert len(again.findings) == len(result.findings)
+
+
 def test_html_web_mode_and_diagnostics_heading() -> None:
     from sourcelint.report import render_html
     from sourcelint.scanner import ScanConfig, ScanResult

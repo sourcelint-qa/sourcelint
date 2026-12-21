@@ -176,7 +176,7 @@ def build_index(seeds: tuple[int, ...], length: int) -> OrdinalIndex:
     codes = np.concatenate(code_parts) if code_parts else np.empty(0, dtype=np.int64)
     flat_pos = np.concatenate(pos_parts) if pos_parts else np.empty(0, dtype=np.int32)
     order = np.argsort(codes, kind="stable")
-    counts = np.bincount(codes, minlength=_N_PATTERNS)
+    counts = np.bincount(codes.astype(np.int32), minlength=_N_PATTERNS)  # int32: wasm32-safe
     offsets = np.empty(_N_PATTERNS + 1, dtype=np.int32)
     offsets[0] = 0
     np.cumsum(counts, out=offsets[1:])
@@ -494,7 +494,7 @@ def build_diff2_index(seeds: tuple[int, ...], length: int) -> OrdinalIndex:
     codes = np.concatenate(code_parts) if code_parts else np.empty(0, dtype=np.int64)
     flat_pos = np.concatenate(pos_parts) if pos_parts else np.empty(0, dtype=np.int32)
     order = np.argsort(codes, kind="stable")
-    counts = np.bincount(codes, minlength=_N_PATTERNS_D2)
+    counts = np.bincount(codes.astype(np.int32), minlength=_N_PATTERNS_D2)  # int32: wasm32-safe
     offsets = np.empty(_N_PATTERNS_D2 + 1, dtype=np.int32)
     offsets[0] = 0
     np.cumsum(counts, out=offsets[1:])

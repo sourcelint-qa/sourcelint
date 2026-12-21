@@ -69,17 +69,29 @@ var PYTHON_BRIDGE = [
   "    shutil.rmtree(scan_dir, ignore_errors=True)",
   "    os.makedirs(scan_dir, exist_ok=True)",
   "",
-  "def _sl_run_scan(scan_dir, redact=True, preset=''):",
+  "def _sl_run_scan(scan_dir, redact=True, preset='', on_progress=None):",
   "    global _LAST_RESULT",
+  "    def _emit(frac, stage, info=None):",
+  "        if on_progress is None:",
+  "            return",
+  "        info = info or {}",
+  "        try:",
+  "            on_progress(float(frac), str(stage), int(info.get('current') or 0),",
+  "                        int(info.get('total') or 0), str(info.get('name') or ''))",
+  "        except Exception:",
+  "            pass",
   "    try:",
   "        cfg = ScanConfig(preset=preset or None)",
-  "        res = scan(scan_dir, cfg)",
+  "        res = scan(scan_dir, cfg, progress=lambda f, s, i: _emit(0.95 * f, s, i))",
   "        if len(res.files) == 1:",
   "            res.target = res.files[0]",
   "        elif res.files:",
   "            res.target = f'{len(res.files)} uploaded files'",
   "        _LAST_RESULT = res",
-  "        return _serialize_result(res, redact=redact)",
+  "        _emit(0.96, 'report')",
+  "        out = _serialize_result(res, redact=redact)",
+  "        _emit(1.0, 'done')",
+  "        return out",
   "    finally:",
   "        shutil.rmtree(scan_dir, ignore_errors=True)",
   "",
@@ -167,7 +179,16 @@ self.onmessage = async function (event) {
       }
 
       var runFn = pyodide.globals.get("_sl_run_scan");
-      var rawJson = runFn(scanDir, Boolean(msg.redact), msg.preset || "");
+      var onProgress = function (frac, stage, current, total, name) {
+        self.postMessage({
+          type: "progress",
+          id: id,
+          frac: frac,
+          stage: stage,
+          vars: { current: current, total: total, name: name },
+        });
+      };
+      var rawJson = runFn(scanDir, Boolean(msg.redact), msg.preset || "", onProgress);
       runFn.destroy();
 
       self.postMessage({ type: "scan_ok", id: id, payload: JSON.parse(rawJson) });

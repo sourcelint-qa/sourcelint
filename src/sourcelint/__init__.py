@@ -3,7 +3,7 @@
 100% local: no network calls, no external APIs, no LLMs.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.5.0"
 
 from .models import Finding, Location, Severity  # noqa: E402
 from .rules import RULES, RuleSpec, get_rule  # noqa: E402
