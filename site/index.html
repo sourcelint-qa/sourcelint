@@ -7,7 +7,7 @@
   <meta name="description" content="100% offline, zero-LLM, open-source CLI linter for academic manuscript Source Data (Excel/CSV). Catch placeholders, PRNG sequences, copy-shifted duplicates, and Excel formula anomalies before submission.">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://sourcelint.com/">
-  <link rel="stylesheet" href="./styles.css?v=0.6.2">
+  <link rel="stylesheet" href="./styles.css?v=0.6.3">
   <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM-readable summary">
   <script type="application/ld+json">
   {
@@ -310,8 +310,8 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
           <h2 data-i18n="review.title">Confidential Pre-Submission Expert Review</h2>
           <p data-i18n-html="review.sub">
             For PIs, senior authors, and R&amp;D teams who do not have time to run CLI checks—or
-            want an independent second pair of eyes on flagged items before submitting to
-            <em>Nature</em>, <em>Science</em>, or <em>Cell</em>.
+            want an independent second pair of eyes on flagged items before submitting to any
+            peer-reviewed journal.
           </p>
         </div>
 
@@ -360,11 +360,12 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
                 <label class="inquiry-field">
                   <span data-i18n="review.form.journal">Target journal</span>
                   <select id="inq-journal" name="journal">
+                    <option value="Peer-reviewed journal (General)">Any peer-reviewed journal</option>
                     <option value="Nature Portfolio">Nature Portfolio</option>
                     <option value="Science Family">Science Family</option>
                     <option value="Cell Press">Cell Press</option>
                     <option value="eLife">eLife</option>
-                    <option value="Other">Other</option>
+                    <option value="Other / Preprint / Grant">Other / Preprint / Repository</option>
                   </select>
                 </label>
                 <label class="inquiry-field">
@@ -392,7 +393,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
               </div>
               <label class="inquiry-field">
                 <span data-i18n="review.form.notes">Brief note (no raw data)</span>
-                <textarea id="inq-notes" name="notes" rows="2" placeholder="e.g. Need NDA + review of 3 flagged items before Nature submission."></textarea>
+                <textarea id="inq-notes" name="notes" rows="2" placeholder="e.g. Need NDA + review of 3 flagged items before journal submission."></textarea>
               </label>
               <div class="inquiry-actions">
                 <button class="btn btn-primary btn-sm" type="submit" data-i18n="review.panel.btn">
@@ -437,7 +438,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     </div>
   </footer>
 
-  <script src="./i18n.js?v=0.6.2" defer></script>
-  <script src="./app.js?v=0.6.2" defer></script>
+  <script src="./i18n.js?v=0.6.3" defer></script>
+  <script src="./app.js?v=0.6.3" defer></script>
 </body>
 </html>

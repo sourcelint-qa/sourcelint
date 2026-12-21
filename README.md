@@ -2,7 +2,7 @@
 
 **Open-source, 100% offline, zero-LLM pre-submission QA for academic manuscript Source Data.**
 
-Journals such as *Nature*, *Science*, and *Cell* increasingly require authors to submit underlying **Source Data** (Excel workbooks and CSV tables) alongside figures. Even diligent labs occasionally ship accidental template placeholders, copy-pasted columns across panels, stale summary rows, or simulated numbers left over from plotting scripts.
+Peer-reviewed journals across all disciplines increasingly require authors to submit underlying **Source Data** (Excel, CSV, GraphPad Prism `.pzfx`, or OpenDocument `.ods` tables) alongside manuscripts and figures. Even diligent labs occasionally ship accidental template placeholders, copy-pasted columns across panels, stale summary rows, or simulated numbers left over from plotting scripts.
 
 **SourceLint** (`sourcelint`) lets PIs, postdocs, and data managers run fast, air-gapped sanity checks on Source Data before submission—catching structural and statistical anomalies locally before peer review.
 
@@ -66,7 +66,7 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 Claude Code: `claude mcp add sourcelint -- sourcelint-mcp`
 
-Tools: `scan_source_data`, `list_rules`, `explain_rule`, `write_report`. Then just ask, e.g. *"Check ~/paper/Source_Data for problems before I submit to Nature."* See [AGENTS.md](https://github.com/sourcelint-qa/sourcelint/blob/main/AGENTS.md) for agent integration details and [llms.txt](https://github.com/sourcelint-qa/sourcelint/blob/main/llms.txt) for an LLM-readable summary.
+Tools: `scan_source_data`, `list_rules`, `explain_rule`, `write_report`. Then just ask, e.g. *"Check ~/paper/Source_Data for problems before journal submission."* See [AGENTS.md](https://github.com/sourcelint-qa/sourcelint/blob/main/AGENTS.md) for agent integration details and [llms.txt](https://github.com/sourcelint-qa/sourcelint/blob/main/llms.txt) for an LLM-readable summary.
 
 <!-- mcp-name: io.github.sourcelint-qa/sourcelint -->
 

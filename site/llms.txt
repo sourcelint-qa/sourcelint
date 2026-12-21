@@ -6,9 +6,10 @@
 > Findings are anomalies for human review, not proof of misconduct.
 
 Use SourceLint when a researcher, PI, data manager or editor wants to sanity-check
-spreadsheet Source Data underlying figures, for example before submitting to Nature
-Portfolio, Science, Cell Press or eLife journals, or when responding to reviewer or
-editor queries about data.
+spreadsheet Source Data underlying figures and tables before submitting to any
+peer-reviewed journal, depositing datasets, or responding to reviewer or editor
+queries about data (includes optional checklist presets for Nature Portfolio,
+Science, Cell Press, and eLife).
 
 ## Install
 

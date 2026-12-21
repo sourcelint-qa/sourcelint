@@ -92,7 +92,7 @@
 
       // Expert Review (index)
       "review.title": "Confidential Pre-Submission Expert Review",
-      "review.sub": "For PIs, senior authors, and R&amp;D teams who do not have time to run CLI checks—or want an independent second pair of eyes on flagged items before submitting to <em>Nature</em>, <em>Science</em>, or <em>Cell</em>.",
+      "review.sub": "For PIs, senior authors, and R&amp;D teams who do not have time to run CLI checks—or want an independent second pair of eyes on flagged items before submitting to any peer-reviewed journal.",
       "review.card.title": "Independent QA Without Exposing Sensitive Data",
       "review.card.p": "Reviews can be conducted strictly from your locally generated redacted report or via your institution's read-only VDI environment. Every review produces a structured <strong>Pre-submission QA Audit Log</strong> suitable for internal lab records:",
       "review.li1": "Exact SourceLint rule version, scan parameters, and timestamps.",
@@ -278,7 +278,7 @@
 
       // Expert Review (index)
       "review.title": "保密的投稿前专家人工复核",
-      "review.sub": "面向无暇操作命令行、或希望在投稿 <em>Nature</em>、<em>Science</em>、<em>Cell</em> 等顶刊前对标记项进行独立二次核查的课题组 PI、通讯作者与研发团队。",
+      "review.sub": "面向无暇操作命令行、或希望在向任意学术期刊投稿前对标记项进行独立二次核查的课题组 PI、通讯作者与研发团队。",
       "review.card.title": "无需外泄敏感数据的独立质量核查",
       "review.card.p": "复核可完全基于您本地生成的脱敏报告进行，或通过贵单位的只读 VDI 虚拟桌面环境完成。每次复核均交付结构化的<strong>投稿前 QA 核查日志（Pre-submission QA Audit Log）</strong>，便于课题组内部留档：",
       "review.li1": "记录准确的 SourceLint 规则版本、扫描参数与核查时间戳。",
