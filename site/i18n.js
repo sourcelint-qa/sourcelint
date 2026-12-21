@@ -38,6 +38,11 @@
       "qs.copy": "Copy",
       "qs.copied": "Copied",
       "qs.wasm_note": "<strong>No Python installed?</strong> <a href=\"./scan.html\"><strong>Try In-Browser Scanner (Local) &rarr;</strong></a> Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.",
+      "dl.title": "Standalone Offline Desktop App (No Python Needed)",
+      "dl.sub": "Double-click to launch a 100% offline local scanner backed by the native Python engine (5–10× faster than browser WebAssembly, zero internet required).",
+      "dl.note": "Unsigned open-source builds: on first launch, Windows SmartScreen may ask for \"More info → Run anyway\" and macOS may require Right-click → Open.",
+      "dl.win": "Download for Windows (.exe)",
+      "dl.mac": "Download for macOS (.dmg)",
 
       // Rulebook (index)
       "rules.title": "What It Checks (<code>SL-*</code> Rulebook)",
@@ -224,6 +229,11 @@
       "qs.copy": "复制",
       "qs.copied": "已复制",
       "qs.wasm_note": "<strong>本地没有安装 Python？</strong> <a href=\"./scan.html\"><strong>直接使用浏览器扫描器（本地运行）&rarr;</strong></a> 基于 Pyodide WebAssembly 在浏览器本地运行，文件绝不上传至任何服务器。",
+      "dl.title": "独立离线桌面版（免安装 Python，双击即用）",
+      "dl.sub": "内置原生 Python 引擎，纯离线本地运行，比浏览器 WebAssembly 版快 5–10 倍，适合大文件或涉密断网实验室电脑。",
+      "dl.note": "开源未签名安装包提示：首次运行 Windows 可能弹 SmartScreen（点“更多信息 → 仍要运行”），macOS 请右键图标点击“打开”。",
+      "dl.win": "下载 Windows 版 (.exe)",
+      "dl.mac": "下载 macOS 版 (.dmg)",
 
       // Rulebook (index)
       "rules.title": "检测规则一览（<code>SL-*</code> 规则库）",

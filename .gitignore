@@ -7,3 +7,4 @@ dist/
 .pytest_cache/
 sourcelint_report.*
 tests/fixtures/
+*.spec

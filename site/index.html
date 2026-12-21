@@ -116,6 +116,35 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
           <a href="./scan.html"><strong>Try In-Browser Scanner (Local) &rarr;</strong></a>
           Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.
         </p>
+
+        <div class="desktop-dl-card">
+          <div class="desktop-dl-copy">
+            <h3 data-i18n="dl.title">Standalone Offline Desktop App (No Python Needed)</h3>
+            <p data-i18n="dl.sub">
+              Double-click to launch a 100% offline local scanner backed by the native Python engine
+              (5&ndash;10&times; faster than browser WebAssembly, zero internet required).
+            </p>
+            <p class="desktop-dl-note" data-i18n="dl.note">
+              Unsigned open-source builds: on first launch, Windows SmartScreen may ask for &ldquo;More info &rarr; Run anyway&rdquo; and macOS may require Right-click &rarr; Open.
+            </p>
+          </div>
+          <div class="desktop-dl-actions">
+            <a
+              class="btn btn-primary btn-sm"
+              href="https://github.com/sourcelint-qa/sourcelint/releases/latest/download/SourceLint-windows-x64.exe"
+              data-i18n="dl.win"
+            >
+              Download for Windows (.exe)
+            </a>
+            <a
+              class="btn btn-secondary btn-sm"
+              href="https://github.com/sourcelint-qa/sourcelint/releases/latest/download/SourceLint-macos-arm64.dmg"
+              data-i18n="dl.mac"
+            >
+              Download for macOS (.dmg)
+            </a>
+          </div>
+        </div>
       </div>
     </section>
 
