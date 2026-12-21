@@ -7,7 +7,7 @@
   <meta name="description" content="100% offline, zero-LLM, open-source CLI linter for academic manuscript Source Data (Excel/CSV). Catch placeholders, PRNG sequences, copy-shifted duplicates, and Excel formula anomalies before submission.">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://sourcelint.com/">
-  <link rel="stylesheet" href="./styles.css?v=0.6.1">
+  <link rel="stylesheet" href="./styles.css?v=0.6.2">
   <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM-readable summary">
   <script type="application/ld+json">
   {
@@ -116,37 +116,6 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
           <a href="./scan.html"><strong>Try In-Browser Scanner (Local) &rarr;</strong></a>
           Runs locally via WebAssembly (Pyodide) — zero data leaves your browser.
         </p>
-
-        <div class="desktop-dl-card">
-          <div class="desktop-dl-copy">
-            <h3 data-i18n="dl.title">Standalone Offline Desktop App (No Python Needed)</h3>
-            <p data-i18n="dl.sub">
-              Double-click to launch a 100% offline local scanner backed by the native Python engine
-              (5&ndash;10&times; faster than browser WebAssembly, zero internet required).
-            </p>
-            <p class="desktop-dl-note" data-i18n="dl.note">
-              Unsigned open-source builds: on first launch, Windows SmartScreen may ask for &ldquo;More info &rarr; Run anyway&rdquo; and macOS may require Right-click &rarr; Open.
-            </p>
-          </div>
-          <div class="desktop-dl-actions">
-            <a
-              class="btn btn-primary btn-sm"
-              href="https://github.com/sourcelint-qa/sourcelint/releases/latest/download/SourceLint-windows-x64.exe"
-              data-i18n="dl.win"
-            >
-              Download for Windows (.exe)
-            </a>
-            <a
-              class="btn btn-secondary btn-sm"
-              href="https://github.com/sourcelint-qa/sourcelint/releases/latest"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-i18n="dl.mac"
-            >
-              Download for macOS (.dmg)
-            </a>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -468,7 +437,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     </div>
   </footer>
 
-  <script src="./i18n.js?v=0.6.1" defer></script>
-  <script src="./app.js?v=0.6.1" defer></script>
+  <script src="./i18n.js?v=0.6.2" defer></script>
+  <script src="./app.js?v=0.6.2" defer></script>
 </body>
 </html>
