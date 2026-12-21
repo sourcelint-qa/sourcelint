@@ -1,7 +1,9 @@
 """Excel workbook structural integrity checks (``.xlsx`` / ``.xlsm``).
 
-Inspects underlying workbook metadata and formulas using ``openpyxl`` with
-``data_only=False``:
+Inspects underlying workbook metadata and formulas using streaming
+``openpyxl`` (``data_only=False, read_only=True``) plus a lightweight XML
+pass for hidden row/column attributes so huge workbooks (or files with
+1,048,576 empty formatted rows) stay fast and low-memory:
 
 * ``SL-EXCEL-001`` - **Mixed Formula & Hardcoded Values**: flags columns or
   rows where the majority of numeric cells use formulas, yet one or more cells
@@ -14,14 +16,24 @@ Inspects underlying workbook metadata and formulas using ``openpyxl`` with
 from __future__ import annotations
 
 import math
+import posixpath
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from ..io_utils import column_letter
+from ..io_utils import (
+    MAX_SHEET_ROWS,
+    _MAX_EMPTY_TAIL_ROWS,
+    _MAX_LEADING_EMPTY_ROWS,
+    _trim_row,
+    column_letter,
+)
 from ..models import Finding, Location, Severity
 from ..rules import get_rule
 
 _EXCEL_EXTS = {".xlsx", ".xlsm"}
+_REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 
 def _is_formula(value: Any) -> bool:
@@ -41,28 +53,84 @@ def _summarise_ints(nums: list[int], limit: int = 10) -> str:
     return shown + (f", ... (+{len(nums) - limit} more)" if len(nums) > limit else "")
 
 
-def _hidden_col_indices(ws: Any) -> set[int]:
-    """Return 1-based indices of all hidden columns in an openpyxl worksheet."""
-    from openpyxl.utils import column_index_from_string
-
-    hidden: set[int] = set()
-    for key, dim in ws.column_dimensions.items():
-        if not getattr(dim, "hidden", False):
-            continue
-        start = getattr(dim, "min", None)
-        end = getattr(dim, "max", None)
-        if isinstance(start, int) and isinstance(end, int) and start <= end:
-            hidden.update(range(start, end + 1))
-        elif isinstance(key, str) and key.isalpha():
-            hidden.add(column_index_from_string(key))
-    return hidden
+def _is_truthy_xml(val: str | None) -> bool:
+    return val is not None and val.strip().lower() in ("1", "true")
 
 
-def _col_header(ws: Any, col_idx: int) -> str:
+def _xlsx_hidden_metadata(
+    path: Path, max_rows: int | None = MAX_SHEET_ROWS
+) -> dict[str, tuple[set[int], set[int]]]:
+    """Stream ``.xlsx`` XML to collect ``{sheet_title: (hidden_rows, hidden_cols)}``.
+
+    Uses O(1) memory via ``ElementTree.iterparse`` without loading styles or
+    building openpyxl ``Cell`` objects.
+    """
+    out: dict[str, tuple[set[int], set[int]]] = {}
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = set(zf.namelist())
+            if "xl/workbook.xml" not in names or "xl/_rels/workbook.xml.rels" not in names:
+                return out
+            rels: dict[str, str] = {}
+            with zf.open("xl/_rels/workbook.xml.rels") as rf:
+                for _ev, elem in ET.iterparse(rf, events=("start",)):
+                    if elem.tag.endswith("}Relationship") or elem.tag == "Relationship":
+                        rid = elem.attrib.get("Id")
+                        target = elem.attrib.get("Target")
+                        if rid and target:
+                            norm = target.lstrip("/")
+                            if not norm.startswith("xl/"):
+                                norm = posixpath.normpath(posixpath.join("xl", norm))
+                            rels[rid] = norm
+                    elem.clear()
+
+            sheet_targets: list[tuple[str, str]] = []
+            with zf.open("xl/workbook.xml") as wf:
+                for _ev, elem in ET.iterparse(wf, events=("start",)):
+                    if elem.tag.endswith("}sheet") or elem.tag == "sheet":
+                        title = elem.attrib.get("name")
+                        rid = elem.attrib.get(_REL_NS)
+                        if title and rid and rid in rels:
+                            sheet_targets.append((title, rels[rid]))
+                    elem.clear()
+
+            for title, target in sheet_targets:
+                if target not in names:
+                    continue
+                hidden_rows: set[int] = set()
+                hidden_cols: set[int] = set()
+                with zf.open(target) as sf:
+                    for _ev, elem in ET.iterparse(sf, events=("start",)):
+                        tag = elem.tag
+                        if tag.endswith("}col") or tag == "col":
+                            if _is_truthy_xml(elem.attrib.get("hidden")):
+                                lo = elem.attrib.get("min")
+                                hi = elem.attrib.get("max")
+                                if lo and hi and lo.isdigit() and hi.isdigit():
+                                    a, b = int(lo), min(int(hi), 16384)
+                                    if a <= b:
+                                        hidden_cols.update(range(a, b + 1))
+                        elif tag.endswith("}row") or tag == "row":
+                            r_attr = elem.attrib.get("r")
+                            if r_attr and r_attr.isdigit():
+                                r_num = int(r_attr)
+                                if max_rows is not None and r_num > max_rows:
+                                    break
+                                if _is_truthy_xml(elem.attrib.get("hidden")):
+                                    hidden_rows.add(r_num)
+                        elem.clear()
+                out[title] = (hidden_rows, hidden_cols)
+    except Exception:  # noqa: BLE001 - best-effort XML scan
+        return out
+    return out
+
+
+def _col_header_from_grid(grid: list[list[Any]], col_idx: int) -> str:
     letter = column_letter(col_idx - 1)
-    v = ws.cell(row=1, column=col_idx).value
-    if isinstance(v, str) and v.strip() and not v.startswith("="):
-        return f"{letter} ({v.strip()})"
+    if grid and col_idx <= len(grid[0]):
+        v = grid[0][col_idx - 1]
+        if isinstance(v, str) and v.strip() and not v.startswith("="):
+            return f"{letter} ({v.strip()})"
     return letter
 
 
@@ -71,6 +139,7 @@ def inspect_excel_workbook(
     file_label: str,
     min_formula_cells: int = 3,
     min_formula_ratio: float = 0.6,
+    max_rows: int | None = MAX_SHEET_ROWS,
 ) -> list[Finding]:
     """Run ``SL-EXCEL-001`` and ``SL-EXCEL-002`` on one ``.xlsx``/``.xlsm`` file."""
     if path.suffix.lower() not in _EXCEL_EXTS:
@@ -81,25 +150,34 @@ def inspect_excel_workbook(
     rule_mixed = get_rule("SL-EXCEL-001")
     rule_hidden = get_rule("SL-EXCEL-002")
     findings: list[Finding] = []
+    hidden_meta = _xlsx_hidden_metadata(path, max_rows=max_rows)
 
-    wb = openpyxl.load_workbook(path, data_only=False, read_only=False)
+    wb = openpyxl.load_workbook(path, data_only=False, read_only=True)
     try:
         for ws in wb.worksheets:
-            max_row = ws.max_row or 0
-            max_col = ws.max_column or 0
+            grid: list[list[Any]] = []
+            last_nonempty = 0
+            for r_idx, raw_row in enumerate(
+                ws.iter_rows(min_row=1, min_col=1, values_only=True), 1
+            ):
+                trimmed = _trim_row(raw_row)
+                if trimmed:
+                    if max_rows is not None and r_idx > max_rows:
+                        break
+                    last_nonempty = r_idx
+                    grid.append(trimmed)
+                else:
+                    if last_nonempty > 0 and r_idx - last_nonempty >= _MAX_EMPTY_TAIL_ROWS:
+                        break
+                    if last_nonempty == 0 and r_idx >= _MAX_LEADING_EMPTY_ROWS:
+                        break
+                    if max_rows is None or r_idx <= max_rows:
+                        grid.append([])
+            grid = grid[:last_nonempty]
+            max_row = len(grid)
+            max_col = max((len(r) for r in grid), default=0)
             if max_row == 0 or max_col == 0:
                 continue
-
-            grid = [
-                list(row)
-                for row in ws.iter_rows(
-                    min_row=1,
-                    min_col=1,
-                    max_row=max_row,
-                    max_col=max_col,
-                    values_only=True,
-                )
-            ]
 
             # --------------------------------------------------------------- #
             # SL-EXCEL-002: Hidden sheets / rows / columns with numeric data
@@ -131,11 +209,11 @@ def inspect_excel_workbook(
                         )
                     )
             else:
+                hidden_rows_set, hidden_cols_set = hidden_meta.get(ws.title, (set(), set()))
                 hidden_rows_with_data: list[int] = []
                 hidden_row_cells = 0
-                for r_idx in range(1, max_row + 1):
-                    dim = ws.row_dimensions.get(r_idx)
-                    if dim is not None and getattr(dim, "hidden", False):
+                for r_idx in sorted(hidden_rows_set):
+                    if 1 <= r_idx <= max_row:
                         cnt = sum(
                             1
                             for val in grid[r_idx - 1]
@@ -172,17 +250,20 @@ def inspect_excel_workbook(
                         )
                     )
 
-                hidden_cols = sorted(_hidden_col_indices(ws))
-                for c_idx in hidden_cols:
+                for c_idx in sorted(hidden_cols_set):
                     if c_idx > max_col:
                         continue
                     data_rows = [
                         r_idx
                         for r_idx in range(1, max_row + 1)
-                        if _is_hardcoded_number(grid[r_idx - 1][c_idx - 1])
-                        or _is_formula(grid[r_idx - 1][c_idx - 1])
+                        if c_idx <= len(grid[r_idx - 1])
+                        and (
+                            _is_hardcoded_number(grid[r_idx - 1][c_idx - 1])
+                            or _is_formula(grid[r_idx - 1][c_idx - 1])
+                        )
                     ]
                     if data_rows:
+                        col_label = _col_header_from_grid(grid, c_idx)
                         findings.append(
                             Finding(
                                 rule_hidden.rule_id,
@@ -192,11 +273,11 @@ def inspect_excel_workbook(
                                 Location(
                                     file_label,
                                     ws.title,
-                                    _col_header(ws, c_idx),
+                                    col_label,
                                     data_rows[0],
                                     data_rows[-1],
                                 ),
-                                f"Hidden column '{_col_header(ws, c_idx)}' contains "
+                                f"Hidden column '{col_label}' contains "
                                 f"{len(data_rows)} numeric/formula cell(s).",
                                 rule_hidden.recommended_action,
                                 details={
@@ -209,18 +290,34 @@ def inspect_excel_workbook(
             # --------------------------------------------------------------- #
             # SL-EXCEL-001: Mixed formula & hardcoded numeric values
             # --------------------------------------------------------------- #
+            # Single pass over grid to index formula/hardcoded positions per col & row
+            col_formulas: list[list[int]] = [[] for _ in range(max_col)]
+            col_hard: list[list[int]] = [[] for _ in range(max_col)]
+            row_formulas: dict[int, list[int]] = {}
+            row_hard: dict[int, list[int]] = {}
+
+            for r_idx, row in enumerate(grid, 1):
+                rf: list[int] = []
+                rh: list[int] = []
+                for c_idx, val in enumerate(row, 1):
+                    if val is None:
+                        continue
+                    if _is_formula(val):
+                        col_formulas[c_idx - 1].append(r_idx)
+                        rf.append(c_idx)
+                    elif _is_hardcoded_number(val):
+                        col_hard[c_idx - 1].append(r_idx)
+                        rh.append(c_idx)
+                if len(rf) >= min_formula_cells and rh:
+                    row_formulas[r_idx] = rf
+                    row_hard[r_idx] = rh
+
             flagged_cells: set[tuple[int, int]] = set()
 
             # Per-column check
             for c_idx in range(1, max_col + 1):
-                formula_rows: list[int] = []
-                hardcoded_rows: list[int] = []
-                for r_idx in range(1, max_row + 1):
-                    val = grid[r_idx - 1][c_idx - 1]
-                    if _is_formula(val):
-                        formula_rows.append(r_idx)
-                    elif _is_hardcoded_number(val):
-                        hardcoded_rows.append(r_idx)
+                formula_rows = col_formulas[c_idx - 1]
+                hardcoded_rows = col_hard[c_idx - 1]
                 total = len(formula_rows) + len(hardcoded_rows)
                 if (
                     len(formula_rows) >= min_formula_cells
@@ -229,7 +326,7 @@ def inspect_excel_workbook(
                 ):
                     for r_idx in hardcoded_rows:
                         flagged_cells.add((r_idx, c_idx))
-                    col_label = _col_header(ws, c_idx)
+                    col_label = _col_header_from_grid(grid, c_idx)
                     findings.append(
                         Finding(
                             rule_mixed.rule_id,
@@ -261,21 +358,13 @@ def inspect_excel_workbook(
                         )
                     )
 
-            # Per-row check (catches e.g. a summary row of formulas with one manual override)
-            for r_idx in range(1, max_row + 1):
-                formula_cols: list[int] = []
-                hardcoded_cols: list[int] = []
-                for c_idx in range(1, max_col + 1):
-                    val = grid[r_idx - 1][c_idx - 1]
-                    if _is_formula(val):
-                        formula_cols.append(c_idx)
-                    elif _is_hardcoded_number(val):
-                        hardcoded_cols.append(c_idx)
+            # Per-row check (only rows that already have >= min_formula_cells formulas)
+            for r_idx, formula_cols in row_formulas.items():
+                hardcoded_cols = row_hard[r_idx]
                 unflagged_hard = [c for c in hardcoded_cols if (r_idx, c) not in flagged_cells]
                 total = len(formula_cols) + len(hardcoded_cols)
                 if (
-                    len(formula_cols) >= min_formula_cells
-                    and len(unflagged_hard) >= 1
+                    len(unflagged_hard) >= 1
                     and len(formula_cols) / total >= min_formula_ratio
                 ):
                     letters = [column_letter(c - 1) for c in unflagged_hard]

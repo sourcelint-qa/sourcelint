@@ -86,10 +86,22 @@
           <ul id="file-list" class="file-list" aria-label="Selected files"></ul>
 
           <div class="scan-actions">
-            <label class="checkbox-label">
-              <input id="redact-toggle" type="checkbox" checked>
-              <span data-i18n-html="scan.redact">Redact raw values in report <em>(recommended)</em></span>
-            </label>
+            <div class="scan-options">
+              <label class="preset-label">
+                <span data-i18n="scan.preset.label">Journal preset:</span>
+                <select id="preset-select" class="preset-select">
+                  <option value="" data-i18n="scan.preset.none">Standard QA (None)</option>
+                  <option value="nature">Nature Portfolio</option>
+                  <option value="science">Science Family</option>
+                  <option value="cell">Cell Press (STAR / Data S1)</option>
+                  <option value="elife">eLife</option>
+                </select>
+              </label>
+              <label class="checkbox-label">
+                <input id="redact-toggle" type="checkbox" checked>
+                <span data-i18n-html="scan.redact">Redact raw values in report <em>(recommended)</em></span>
+              </label>
+            </div>
             <button id="run-scan-btn" class="btn btn-primary" type="button" data-i18n="scan.run">
               Run Local Scan
             </button>
@@ -141,6 +153,7 @@
                 </div>
               </div>
 
+              <div id="checklist-container"></div>
               <div id="findings-container"></div>
               <div id="clean-files-container"></div>
               <div id="warnings-container"></div>

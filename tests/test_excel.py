@@ -71,3 +71,23 @@ def test_hidden_sheet_rows_and_column_with_numeric_data(tmp_path: Path) -> None:
     assert kinds == {"HIDDEN-SHEET", "HIDDEN-ROWS", "HIDDEN-COLUMN"}
     assert not any(f.location.sheet == "HiddenNotes" for f in hidden)
     assert all(f.severity in (Severity.WARN, Severity.INFO) for f in hidden)
+
+
+def test_excel_streaming_row_cap_and_blank_tail(tmp_path: Path) -> None:
+    p = tmp_path / "big_formulas.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Calc"
+    ws.append(["X", "Y"])
+    for r in range(2, 22):
+        ws.append([r, 999.0 if r == 5 else f"=A{r}*2"])
+    # Trailing blank rows
+    for _ in range(15):
+        ws.append([None, None])
+    wb.save(p)
+
+    findings = inspect_excel_workbook(p, "big_formulas.xlsx", max_rows=10)
+    mixed = [f for f in findings if f.rule_id == "SL-EXCEL-001"]
+    assert len(mixed) == 1
+    assert mixed[0].details["formula_cells"] == 8  # rows 2..10 minus row 5
+    assert mixed[0].details["hardcoded_cells"] == 1

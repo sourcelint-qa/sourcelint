@@ -979,3 +979,139 @@ details.more-findings > summary {
   color: var(--accent);
   padding: 0.35rem 0;
 }
+
+/* Expert Review Copy-Email & Inquiry Form */
+.email-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  margin-bottom: 0.9rem;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.email-copy-row code {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.copy-btn-inline {
+  position: static;
+  flex-shrink: 0;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.copy-btn-inline:hover {
+  background: var(--border);
+}
+
+.inquiry-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.inquiry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.inquiry-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.inquiry-field input,
+.inquiry-field select,
+.inquiry-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 0.84rem;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.42rem 0.55rem;
+}
+
+.inquiry-field textarea {
+  resize: vertical;
+  min-height: 2.6rem;
+}
+
+.inquiry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.15rem;
+}
+
+.inquiry-status {
+  margin: 0.25rem 0 0;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.82rem;
+  border-radius: var(--radius-sm);
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-text);
+}
+
+.inquiry-status.is-error {
+  background: var(--high-bg);
+  border-color: var(--high-border);
+  color: var(--high-text);
+}
+
+/* Scanner Preset Selector & Checklist Card */
+.scan-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.preset-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.preset-select {
+  font-family: inherit;
+  font-size: 0.86rem;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.34rem 0.6rem;
+}
+
+.checklist-card {
+  margin-bottom: 1.4rem;
+}
+
+@media (max-width: 520px) {
+  .inquiry-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -20,6 +20,7 @@
   var controlsPanel = document.getElementById("controls-panel");
   var fileCountEl = document.getElementById("file-count");
   var fileListEl = document.getElementById("file-list");
+  var presetSelect = document.getElementById("preset-select");
   var redactToggle = document.getElementById("redact-toggle");
   var runScanBtn = document.getElementById("run-scan-btn");
   var clearBtn = document.getElementById("clear-btn");
@@ -32,6 +33,7 @@
   var kpiWarn = document.getElementById("kpi-warn");
   var kpiInfo = document.getElementById("kpi-info");
   var kpiClean = document.getElementById("kpi-clean");
+  var checklistContainer = document.getElementById("checklist-container");
   var findingsContainer = document.getElementById("findings-container");
   var cleanFilesContainer = document.getElementById("clean-files-container");
   var warningsContainer = document.getElementById("warnings-container");
@@ -313,6 +315,39 @@
     kpiInfo.textContent = String(payload.counts.info || 0);
     kpiClean.textContent = payload.clean_files.length + " / " + payload.files.length;
 
+    if (checklistContainer) {
+      if (payload.preset && payload.preset.checklist && payload.preset.checklist.length > 0) {
+        var chkRows = payload.preset.checklist
+          .map(function (c) {
+            var pillCls =
+              c.status === "PASS" ? "pill-ok" : c.status === "REVIEW" ? "pill-warn" : "pill-high";
+            return (
+              "<tr>" +
+              '<td><span class="rule-id">' + escapeHtml(c.code) + "</span></td>" +
+              "<td>" + escapeHtml(c.requirement) + "</td>" +
+              '<td><span class="pill ' + pillCls + '">' + escapeHtml(c.status) + "</span></td>" +
+              "<td>" + escapeHtml(c.detail) + "</td>" +
+              "</tr>"
+            );
+          })
+          .join("");
+        checklistContainer.innerHTML =
+          '<div class="checklist-card">' +
+          '<h3 class="findings-group-title">' +
+          escapeHtml(tr("scan.checklist.title", { name: payload.preset.name })) +
+          "</h3>" +
+          '<p class="muted-note">' + escapeHtml(payload.preset.checklist_note) + "</p>" +
+          '<div class="table-wrap"><table class="data-table">' +
+          "<thead><tr><th>" + escapeHtml(tr("scan.checklist.item")) +
+          "</th><th>" + escapeHtml(tr("scan.checklist.req")) +
+          "</th><th>" + escapeHtml(tr("scan.checklist.status")) +
+          "</th><th>" + escapeHtml(tr("tbl.summary")) + "</th></tr></thead>" +
+          "<tbody>" + chkRows + "</tbody></table></div></div>";
+      } else {
+        checklistContainer.innerHTML = "";
+      }
+    }
+
     if (!payload.findings || payload.findings.length === 0) {
       findingsContainer.innerHTML =
         '<div class="clean-file-banner">' +
@@ -440,7 +475,12 @@
       }
 
       var resp = await postWorker(
-        { type: "scan", files: filePayloads, redact: redactToggle.checked },
+        {
+          type: "scan",
+          files: filePayloads,
+          redact: redactToggle.checked,
+          preset: presetSelect ? presetSelect.value : "",
+        },
         transferables
       );
       if (resp && resp.payload) {
@@ -477,6 +517,7 @@
     lastPayload = null;
     hasCachedResult = false;
     reportSection.hidden = true;
+    if (checklistContainer) checklistContainer.innerHTML = "";
     findingsContainer.innerHTML = "";
     cleanFilesContainer.innerHTML = "";
     warningsContainer.innerHTML = "";

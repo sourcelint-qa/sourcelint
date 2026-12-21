@@ -69,6 +69,11 @@ SUMMARY_LABELS: dict[str, str] = {
 MIN_NUMERIC_VALUES = 3
 MIN_NUMERIC_FRACTION = 0.6
 _HEADER_SEARCH_ROWS = 30
+#: Maximum rows read per worksheet before truncating with a warning.
+MAX_SHEET_ROWS = 50_000
+#: Stop reading an .xlsx sheet after this many consecutive empty rows past data.
+_MAX_EMPTY_TAIL_ROWS = 2_000
+_MAX_LEADING_EMPTY_ROWS = 5_000
 
 
 # --------------------------------------------------------------------------- #
@@ -100,12 +105,21 @@ def float_decimals(value: float) -> int:
     lost; this returns the minimum number of decimals needed to represent the
     stored value, capped at 15.
     """
-    if not math.isfinite(value):
+    v = float(value)
+    if not math.isfinite(v):
         return -1
-    if float(value).is_integer() and abs(value) < 1e15:
+    if v.is_integer():
         return 0
-    s = np.format_float_positional(value, trim="-")
-    return min(len(s.split(".", 1)[1]), 15) if "." in s else 0
+    s = repr(v)
+    e_pos = s.find("e")
+    if e_pos == -1:
+        dot = s.find(".")
+        return min(len(s) - dot - 1, 15) if dot != -1 else 0
+    exp = int(s[e_pos + 1 :])
+    dot = s.find(".")
+    mant_dec = (e_pos - dot - 1) if dot != -1 else 0
+    dec = mant_dec - exp
+    return 0 if dec <= 0 else (15 if dec > 15 else dec)
 
 
 @dataclass(frozen=True)
@@ -188,6 +202,14 @@ class ColumnData:
     texts: list[str | None]
     decimals: np.ndarray
     row_numbers: np.ndarray
+    #: Panel context from title rows above the header (e.g. ``"Figure 3b"``).
+    context: str | None = None
+    #: Index of the vertically stacked table block this column segment belongs to.
+    block: int = 0
+    #: 1-based inclusive row span of the block (header rows included).
+    block_span: tuple[int, int] | None = None
+    #: True if this is the left-most non-empty column of a side-by-side panel.
+    panel_start: bool = False
 
     @property
     def letter(self) -> str:
@@ -200,8 +222,18 @@ class ColumnData:
 
     @property
     def label(self) -> str:
-        """Display label combining letter and header, e.g. ``"C (Treatment)"``."""
-        return f"{self.letter} ({self.header})" if self.header else self.letter
+        """Display label combining letter, panel context and header.
+
+        e.g. ``"C (Treatment)"`` or ``"AA (Figure 7h › Ref. PEG=0.5%)"``.
+        """
+        parts = [p for p in (self.context, self.header) if p]
+        return f"{self.letter} ({' › '.join(parts)})" if parts else self.letter
+
+    def covers_row(self, row_number: int) -> bool:
+        """True if ``row_number`` lies inside this column segment's block."""
+        if self.block_span is None:
+            return True
+        return self.block_span[0] <= row_number <= self.block_span[1]
 
     @property
     def numeric_mask(self) -> np.ndarray:
@@ -294,9 +326,10 @@ class SheetData:
     text_cells: list[TextCell]
     n_rows: int
 
-    def column_by_index(self, index: int) -> ColumnData | None:
+    def column_by_index(self, index: int, row_number: int | None = None) -> ColumnData | None:
+        """Column segment at ``index``; with ``row_number``, the block containing that row."""
         for col in self.columns:
-            if col.index == index:
+            if col.index == index and (row_number is None or col.covers_row(row_number)):
                 return col
         return None
 
@@ -323,38 +356,70 @@ class LoadResult:
 Grid = list[list[Any]]
 
 
-def _read_xlsx(path: Path) -> list[tuple[str, Grid]]:
+def _trim_row(row: tuple[Any, ...] | list[Any]) -> list[Any]:
+    """Convert a row sequence to a list without trailing ``None`` cells."""
+    end = len(row)
+    while end > 0 and row[end - 1] is None:
+        end -= 1
+    return list(row[:end]) if end else []
+
+
+def _read_xlsx(
+    path: Path,
+    max_rows: int | None = MAX_SHEET_ROWS,
+    warnings: list[str] | None = None,
+    file_label: str | None = None,
+) -> list[tuple[str, Grid]]:
     """Read every worksheet of an ``.xlsx``/``.xlsm`` file as a raw grid.
 
-    Uses cached formula results (``data_only=True``); formulas never
-    calculated by Excel appear as empty cells.
+    Uses streaming ``read_only=True`` with cached formula results
+    (``data_only=True``); formulas never calculated by Excel appear as empty
+    cells. Trailing empty rows/columns (common Excel formatting bloat up to
+    row 1,048,576) are trimmed, and sheets exceeding ``max_rows`` are capped
+    with a warning.
     """
     import openpyxl
 
-    wb = openpyxl.load_workbook(path, data_only=True, read_only=False)
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    label = file_label or path.name
     try:
         out: list[tuple[str, Grid]] = []
         for ws in wb.worksheets:
-            if ws.max_row is None or ws.max_column is None:
-                out.append((ws.title, []))
-                continue
-            grid = [
-                list(row)
-                for row in ws.iter_rows(
-                    min_row=1,
-                    min_col=1,
-                    max_row=ws.max_row,
-                    max_col=ws.max_column,
-                    values_only=True,
+            grid: Grid = []
+            last_nonempty = 0
+            truncated = False
+            for r_idx, raw_row in enumerate(ws.iter_rows(min_row=1, min_col=1, values_only=True), 1):
+                trimmed = _trim_row(raw_row)
+                if trimmed:
+                    if max_rows is not None and r_idx > max_rows:
+                        truncated = True
+                        break
+                    last_nonempty = r_idx
+                    grid.append(trimmed)
+                else:
+                    if last_nonempty > 0 and r_idx - last_nonempty >= _MAX_EMPTY_TAIL_ROWS:
+                        break
+                    if last_nonempty == 0 and r_idx >= _MAX_LEADING_EMPTY_ROWS:
+                        break
+                    if max_rows is None or r_idx <= max_rows:
+                        grid.append([])
+            if truncated and warnings is not None:
+                warnings.append(
+                    f"{label}:{ws.title}: sheet exceeds {max_rows:,} rows; "
+                    f"scanned first {max_rows:,} rows only"
                 )
-            ]
-            out.append((ws.title, grid))
+            out.append((ws.title, grid[:last_nonempty]))
         return out
     finally:
         wb.close()
 
 
-def _read_xls(path: Path) -> list[tuple[str, Grid]]:
+def _read_xls(
+    path: Path,
+    max_rows: int | None = MAX_SHEET_ROWS,
+    warnings: list[str] | None = None,
+    file_label: str | None = None,
+) -> list[tuple[str, Grid]]:
     """Read a legacy ``.xls`` workbook (requires the optional ``xlrd`` package)."""
     try:
         import xlrd  # type: ignore[import-not-found]
@@ -365,10 +430,17 @@ def _read_xls(path: Path) -> list[tuple[str, Grid]]:
         ) from exc
 
     book = xlrd.open_workbook(str(path))
+    label = file_label or path.name
     out: list[tuple[str, Grid]] = []
     for sh in book.sheets():
+        limit = min(sh.nrows, max_rows) if max_rows is not None else sh.nrows
+        if max_rows is not None and sh.nrows > max_rows and warnings is not None:
+            warnings.append(
+                f"{label}:{sh.name}: sheet has {sh.nrows:,} rows; "
+                f"scanned first {max_rows:,} rows only"
+            )
         grid: Grid = []
-        for r in range(sh.nrows):
+        for r in range(limit):
             row: list[Any] = []
             for c in range(sh.ncols):
                 cell = sh.cell(r, c)
@@ -385,7 +457,7 @@ def _read_xls(path: Path) -> list[tuple[str, Grid]]:
                     row.append(bool(cell.value))
                 else:
                     row.append(cell.value)
-            grid.append(row)
+            grid.append(_trim_row(row))
         out.append((sh.name, grid))
     return out
 
@@ -399,7 +471,12 @@ def _decode(raw: bytes) -> str:
     return raw.decode("latin-1", errors="replace")  # pragma: no cover
 
 
-def _read_csv(path: Path) -> list[tuple[str | None, Grid]]:
+def _read_csv(
+    path: Path,
+    max_rows: int | None = MAX_SHEET_ROWS,
+    warnings: list[str] | None = None,
+    file_label: str | None = None,
+) -> list[tuple[str | None, Grid]]:
     """Read a delimited text file; the delimiter is sniffed (``, ; TAB |``)."""
     text = _decode(path.read_bytes())
     if path.suffix.lower() == ".tsv":
@@ -409,14 +486,145 @@ def _read_csv(path: Path) -> list[tuple[str | None, Grid]]:
             delimiter = csv.Sniffer().sniff(text[:65536], delimiters=",;\t|").delimiter
         except csv.Error:
             delimiter = ","
-    grid: Grid = [list(row) for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    grid: Grid = []
+    truncated = False
+    for row in reader:
+        if max_rows is not None and len(grid) >= max_rows:
+            if any(c.strip() for c in row):
+                truncated = True
+                break
+            continue
+        grid.append(list(row))
+    if truncated and warnings is not None:
+        warnings.append(
+            f"{file_label or path.name}: file exceeds {max_rows:,} rows; "
+            f"scanned first {max_rows:,} rows only"
+        )
     return [(None, grid)]
 
 
 # --------------------------------------------------------------------------- #
 # Sheet structuring
 # --------------------------------------------------------------------------- #
-def _detect_header(parsed: list[list[ParsedCell]]) -> int | None:
+@dataclass
+class _ParsedGrid:
+    """Compact array + sparse-text representation of a parsed worksheet."""
+
+    n_rows: int
+    width: int
+    vals: np.ndarray  # (n_rows, width) float64, NaN where empty/text
+    decs: np.ndarray  # (n_rows, width) int16, -1 where empty/text
+    row_texts: list[list[tuple[int, str]]]  # per-row sorted (col_index, text)
+    row_n_num: list[int]
+    row_n_text: list[int]
+
+    def text_at(self, ri: int, ci: int) -> str | None:
+        for c, t in self.row_texts[ri]:
+            if c == ci:
+                return t
+            if c > ci:
+                break
+        return None
+
+
+def _parse_grid(grid: Grid) -> _ParsedGrid:
+    """Parse raw cells directly into compact numeric arrays plus sparse text."""
+    n_rows = len(grid)
+    width = max((len(r) for r in grid), default=0)
+    vals = np.full((n_rows, width), np.nan, dtype=np.float64)
+    decs = np.full((n_rows, width), -1, dtype=np.int16)
+    row_texts: list[list[tuple[int, str]]] = []
+    row_n_num: list[int] = [0] * n_rows
+    row_n_text: list[int] = [0] * n_rows
+
+    isfinite = math.isfinite
+    num_match = _NUMERIC_RE.match
+    dt_types = (_dt.datetime, _dt.date, _dt.time, _dt.timedelta)
+
+    for ri, row in enumerate(grid):
+        rtexts: list[tuple[int, str]] = []
+        n_num = 0
+        for ci, v in enumerate(row):
+            if v is None:
+                continue
+            tv = type(v)
+            if tv is float:
+                if isfinite(v):
+                    vals[ri, ci] = v
+                    decs[ri, ci] = float_decimals(v)
+                    n_num += 1
+                continue
+            if tv is int:
+                vals[ri, ci] = float(v)
+                decs[ri, ci] = 0
+                n_num += 1
+                continue
+            if tv is str:
+                text = v.strip()
+                if not text:
+                    continue
+                if num_match(text):
+                    number = float(text)
+                    if isfinite(number):
+                        vals[ri, ci] = number
+                        if "e" in text or "E" in text:
+                            decs[ri, ci] = float_decimals(number)
+                        else:
+                            dot = text.find(".")
+                            decs[ri, ci] = (len(text) - dot - 1) if dot != -1 else 0
+                        n_num += 1
+                    else:
+                        rtexts.append((ci, text))
+                else:
+                    rtexts.append((ci, text))
+                continue
+            if tv is bool:
+                rtexts.append((ci, str(v)))
+                continue
+            if isinstance(v, (int, np.integer)) and not isinstance(v, bool):
+                vals[ri, ci] = float(v)
+                decs[ri, ci] = 0
+                n_num += 1
+                continue
+            if isinstance(v, (float, np.floating)):
+                fv = float(v)
+                if isfinite(fv):
+                    vals[ri, ci] = fv
+                    decs[ri, ci] = float_decimals(fv)
+                    n_num += 1
+                continue
+            if isinstance(v, dt_types):
+                rtexts.append((ci, str(v)))
+                continue
+            cell = parse_cell(v)
+            if cell.is_numeric:
+                vals[ri, ci] = cell.number
+                decs[ri, ci] = cell.decimals
+                n_num += 1
+            elif cell.text is not None:
+                rtexts.append((ci, cell.text))
+        row_texts.append(rtexts)
+        row_n_num[ri] = n_num
+        row_n_text[ri] = len(rtexts)
+
+    return _ParsedGrid(n_rows, width, vals, decs, row_texts, row_n_num, row_n_text)
+
+
+def _summary_kind_row(pg: _ParsedGrid, ri: int) -> tuple[str, str] | None:
+    """Return ``(kind, label)`` if row ``ri`` looks like a summary row."""
+    if pg.row_n_num[ri] == 0 or pg.row_n_text[ri] == 0:
+        return None
+    ci, text = pg.row_texts[ri][0]
+    if ci > 0 and np.isfinite(pg.vals[ri, :ci]).any():
+        return None
+    kind = SUMMARY_LABELS.get(normalize_label(text))
+    if kind is None:
+        return None
+    return kind, text
+
+
+def _detect_header(pg: _ParsedGrid) -> int | None:
     """Return the 0-based index of the header row, or ``None``.
 
     The header is the last text-dominant row appearing before the first
@@ -424,98 +632,308 @@ def _detect_header(parsed: list[list[ParsedCell]]) -> int | None:
     """
     last_text_row: int | None = None
     first_nonempty: int | None = None
-    for ri, row in enumerate(parsed[:_HEADER_SEARCH_ROWS]):
-        n_text = sum(c.text is not None for c in row)
-        n_num = sum(c.is_numeric for c in row)
+    for ri in range(min(pg.n_rows, _HEADER_SEARCH_ROWS)):
+        n_text = pg.row_n_text[ri]
+        n_num = pg.row_n_num[ri]
         if n_text + n_num == 0:
             continue
         if first_nonempty is None:
             first_nonempty = ri
         if n_num > n_text:
             return last_text_row
-        if _summary_kind(row) is None:
+        if _summary_kind_row(pg, ri) is None:
             last_text_row = ri
     # No numeric-dominant row found (text-only sheet): use the first non-empty row.
     return first_nonempty
 
 
-def _summary_kind(row: list[ParsedCell]) -> tuple[str, str] | None:
-    """Return ``(kind, label)`` if the row looks like a summary row."""
-    for ci, cell in enumerate(row):
-        if cell.is_empty:
+@dataclass
+class _Block:
+    """A vertically stacked table inside one worksheet (0-based grid row indices)."""
+
+    header_rows: list[int]
+    data_rows: list[int] = field(default_factory=list)
+    end_row: int = -1  # last grid row (inclusive) belonging to the block
+
+
+def _split_blocks(pg: _ParsedGrid, header_idx: int | None) -> list[_Block]:
+    """Split a sheet into vertically stacked table blocks.
+
+    Source Data workbooks frequently stack several panels in one sheet
+    (``Figure 3a`` table, a blank row, then a ``Figure 3b`` table with its own
+    header). A new block starts at a text-only row appearing after data rows
+    and continues while rows stay text-dominant; the block's last such row is
+    its header. Summary rows (``Mean``/``SD``...) never start a block.
+    """
+    n_num = pg.row_n_num
+    n_text = pg.row_n_text
+    first_nonempty = next((ri for ri in range(pg.n_rows) if n_num[ri] or n_text[ri]), None)
+    if header_idx is not None:
+        top = first_nonempty if first_nonempty is not None else header_idx
+        head = [ri for ri in range(top, header_idx + 1) if n_num[ri] or n_text[ri]]
+        first_data = header_idx + 1
+    else:
+        head, first_data = [], 0
+    blocks = [_Block(header_rows=head)]
+    ri, n = first_data, pg.n_rows
+    while ri < n:
+        if n_num[ri] == 0 and n_text[ri] == 0:
+            ri += 1
             continue
-        if cell.text is None:
-            return None
-        kind = SUMMARY_LABELS.get(normalize_label(cell.text))
-        if kind is None:
-            return None
-        if any(c.is_numeric for c in row[ci + 1 :]):
-            return kind, cell.text
-        return None
-    return None
+        cur = blocks[-1]
+        if cur.data_rows and n_text[ri] > 0 and n_num[ri] == 0:
+            group = [ri]
+            rj = ri + 1
+            while rj < n:
+                if n_num[rj] == 0 and n_text[rj] == 0:
+                    rj += 1
+                    continue
+                if n_text[rj] > n_num[rj] and _summary_kind_row(pg, rj) is None:
+                    group.append(rj)
+                    rj += 1
+                    continue
+                break
+            if rj < n:  # a header group must be followed by data to open a block
+                cur.end_row = group[0] - 1
+                blocks.append(_Block(header_rows=group))
+                ri = rj
+                continue
+        cur.data_rows.append(ri)
+        ri += 1
+    blocks[-1].end_row = n - 1
+    for i in range(len(blocks) - 1):
+        if blocks[i].end_row < 0:
+            blocks[i].end_row = blocks[i + 1].header_rows[0] - 1
+    return blocks
+
+
+def _block_layout(
+    pg: _ParsedGrid, block: _Block
+) -> tuple[dict[int, str | None], dict[int, str | None], set[int]]:
+    """Return per-column ``(header, context)`` and the set of panel-start columns.
+
+    Panels are runs of columns separated by fully empty columns within the
+    block. Upper header rows (titles such as ``Figure 7f`` or merged labels
+    such as ``1929 nt``) are filled forward across each panel to form the
+    column context.
+    """
+    width = pg.width
+    rows = block.header_rows + block.data_rows
+    if rows and width:
+        occ = np.isfinite(pg.vals[rows]).any(axis=0)
+        for r in rows:
+            for ci, _ in pg.row_texts[r]:
+                occ[ci] = True
+        occupied = occ.tolist()
+    else:
+        occupied = [False] * width
+    panel_of: list[int] = []
+    pid, prev = -1, False
+    for ci in range(width):
+        if occupied[ci] and not prev:
+            pid += 1
+        panel_of.append(pid if occupied[ci] else -1)
+        prev = occupied[ci]
+    starts = {ci for ci in range(width) if occupied[ci] and (ci == 0 or not occupied[ci - 1])}
+
+    headers: dict[int, str | None] = {}
+    contexts: dict[int, str | None] = {}
+    if not block.header_rows:
+        return headers, contexts, starts
+    last = block.header_rows[-1]
+    upper = block.header_rows[:-1]
+    filled: dict[int, list[str | None]] = {}
+    for r in upper:
+        rmap = dict(pg.row_texts[r])
+        carry: str | None = None
+        cur_pid = None
+        vals_row: list[str | None] = []
+        for ci in range(width):
+            if panel_of[ci] != cur_pid:
+                carry, cur_pid = None, panel_of[ci]
+            t = rmap.get(ci)
+            if t is not None:
+                carry = t.strip()
+            vals_row.append(carry if panel_of[ci] >= 0 else None)
+        filled[r] = vals_row
+    last_texts = dict(pg.row_texts[last])
+    upper_texts = [dict(pg.row_texts[r]) for r in upper]
+    for ci in range(width):
+        htext = last_texts.get(ci)
+        hnum = pg.vals[last, ci]
+        header: str | None = None
+        if htext is not None:
+            header = htext.strip()
+        elif math.isfinite(hnum):
+            header = format(float(hnum), "g")
+        else:  # header cell empty: fall back to the nearest label directly above
+            for umap in reversed(upper_texts):
+                ut = umap.get(ci)
+                if ut is not None:
+                    header = ut.strip()
+                    break
+            else:  # replicate column under a merged group label: nearest label to the left
+                for cj in range(ci - 1, -1, -1):
+                    if panel_of[cj] != panel_of[ci] or cj in starts:
+                        break  # never inherit the panel's axis/row-label header
+                    lt = last_texts.get(cj)
+                    if lt is not None:
+                        header = lt.strip()
+                        break
+                    if math.isfinite(pg.vals[last, cj]):
+                        break
+        parts: list[str] = []
+        for r in upper:
+            t = filled[r][ci]
+            if t and t != header and t not in parts:
+                parts.append(t)
+        headers[ci] = header or None
+        contexts[ci] = " \u203a ".join(parts[:2]) if parts else None
+    return headers, contexts, starts
 
 
 def build_sheet(file_label: str, path: Path, sheet_name: str | None, grid: Grid) -> SheetData:
-    """Turn a raw grid of cell values into a structured :class:`SheetData`."""
-    width = max((len(r) for r in grid), default=0)
-    parsed = [
-        [parse_cell(row[c]) if c < len(row) else _EMPTY for c in range(width)] for row in grid
+    """Turn a raw grid of cell values into a structured :class:`SheetData`.
+
+    Vertically stacked tables are split into blocks; each block yields its own
+    column segments (with block-local headers and panel context). All column
+    arrays stay aligned on the sheet-wide data rows (NaN outside the block) so
+    row-based checks keep working unchanged.
+    """
+    pg = _parse_grid(grid)
+    header_idx = _detect_header(pg)
+    blocks = _split_blocks(pg, header_idx)
+    header_set = {r for b in blocks for r in b.header_rows[-1:]}
+    if header_idx is not None:
+        header_set.add(header_idx)
+
+    text_cells: list[TextCell] = [
+        TextCell(ri + 1, ci, text, is_header=ri in header_set)
+        for ri, rtexts in enumerate(pg.row_texts)
+        for ci, text in rtexts
     ]
-    header_idx = _detect_header(parsed)
 
-    text_cells: list[TextCell] = []
-    for ri, row in enumerate(parsed):
-        for ci, cell in enumerate(row):
-            if cell.text is not None:
-                text_cells.append(TextCell(ri + 1, ci, cell.text, is_header=ri == header_idx))
-
-    first_data = (header_idx + 1) if header_idx is not None else 0
     data_rows: list[int] = []
+    data_block: list[int] = []
     summary_rows: list[SummaryRow] = []
-    for ri in range(first_data, len(parsed)):
-        row = parsed[ri]
-        if all(c.is_empty for c in row):
-            continue
-        summary = _summary_kind(row)
-        if summary is not None:
-            kind, label = summary
-            summary_rows.append(
-                SummaryRow(
-                    row_number=ri + 1,
-                    label=label,
-                    kind=kind,
-                    values={ci: c.number for ci, c in enumerate(row) if c.is_numeric},
-                    decimals={ci: c.decimals for ci, c in enumerate(row) if c.is_numeric},
+    for bi, block in enumerate(blocks):
+        for ri in block.data_rows:
+            summary = _summary_kind_row(pg, ri)
+            if summary is not None:
+                kind, label = summary
+                vrow = pg.vals[ri]
+                drow = pg.decs[ri]
+                num_cols = np.flatnonzero(np.isfinite(vrow))
+                summary_rows.append(
+                    SummaryRow(
+                        row_number=ri + 1,
+                        label=label,
+                        kind=kind,
+                        values={int(ci): float(vrow[ci]) for ci in num_cols},
+                        decimals={int(ci): int(drow[ci]) for ci in num_cols},
+                    )
                 )
-            )
-            continue
-        data_rows.append(ri)
+                continue
+            data_rows.append(ri)
+            data_block.append(bi)
 
-    row_numbers = np.asarray([ri + 1 for ri in data_rows], dtype=np.int64)
+    n_data = len(data_rows)
+    data_rows_arr = np.asarray(data_rows, dtype=np.int64)
+    row_numbers = data_rows_arr + 1
+    block_ids = np.asarray(data_block, dtype=np.int64)
+    multi = len(blocks) > 1
     columns: list[ColumnData] = []
-    for ci in range(width):
-        header: str | None = None
-        if header_idx is not None:
-            hcell = parsed[header_idx][ci]
-            if hcell.text is not None:
-                header = hcell.text
-            elif hcell.is_numeric:
-                header = format(hcell.number, "g")
-        cells = [parsed[ri][ci] for ri in data_rows]
-        if header is None and all(c.is_empty for c in cells):
-            continue
-        columns.append(
-            ColumnData(
-                file=file_label,
-                sheet=sheet_name,
-                index=ci,
-                header=header,
-                values=np.asarray([c.number for c in cells], dtype=np.float64),
-                texts=[c.text for c in cells],
-                decimals=np.asarray([c.decimals for c in cells], dtype=np.int64),
-                row_numbers=row_numbers,
-            )
+    for bi, block in enumerate(blocks):
+        headers, contexts, starts = _block_layout(pg, block)
+        span_start = (
+            block.header_rows[0]
+            if block.header_rows
+            else (block.data_rows[0] if block.data_rows else 0)
         )
+        span = (span_start + 1, block.end_row + 1)
+        if not multi:
+            val_sub = pg.vals[data_rows_arr] if n_data and pg.width else np.empty((0, pg.width))
+            dec_sub = pg.decs[data_rows_arr] if n_data and pg.width else np.empty((0, pg.width), dtype=np.int16)
+            col_texts: dict[int, list[tuple[int, str]]] = {}
+            for k, ri in enumerate(data_rows):
+                rtexts = pg.row_texts[ri]
+                if rtexts:
+                    for ci, t in rtexts:
+                        col_texts.setdefault(ci, []).append((k, t))
+            has_num_col = np.isfinite(val_sub).any(axis=0) if n_data and pg.width else np.zeros(pg.width, dtype=bool)
+            for ci in range(pg.width):
+                header = headers.get(ci)
+                ctexts = col_texts.get(ci)
+                if not has_num_col[ci] and not ctexts and header is None:
+                    continue
+                numbers = val_sub[:, ci].copy() if n_data else np.empty(0, dtype=np.float64)
+                decs = dec_sub[:, ci].astype(np.int64) if n_data else np.empty(0, dtype=np.int64)
+                texts: list[str | None] = [None] * n_data
+                if ctexts:
+                    for k, t in ctexts:
+                        texts[k] = t
+                columns.append(
+                    ColumnData(
+                        file=file_label,
+                        sheet=sheet_name,
+                        index=ci,
+                        header=header,
+                        values=numbers,
+                        texts=texts,
+                        decimals=decs,
+                        row_numbers=row_numbers,
+                        context=contexts.get(ci),
+                        block=bi,
+                        block_span=None,
+                        panel_start=ci in starts,
+                    )
+                )
+        else:
+            ks = np.flatnonzero(block_ids == bi)
+            ris = data_rows_arr[ks]
+            val_sub = pg.vals[ris] if len(ris) and pg.width else np.empty((0, pg.width))
+            dec_sub = pg.decs[ris] if len(ris) and pg.width else np.empty((0, pg.width), dtype=np.int16)
+            col_texts = {}
+            for k_val, ri_val in zip(ks.tolist(), ris.tolist()):
+                rtexts = pg.row_texts[ri_val]
+                if rtexts:
+                    for ci, t in rtexts:
+                        col_texts.setdefault(ci, []).append((k_val, t))
+            has_num_col = np.isfinite(val_sub).any(axis=0) if len(ris) and pg.width else np.zeros(pg.width, dtype=bool)
+            for ci in range(pg.width):
+                header = headers.get(ci)
+                ctexts = col_texts.get(ci)
+                if not has_num_col[ci] and not ctexts:
+                    continue
+                numbers = np.full(n_data, np.nan, dtype=np.float64)
+                decs = np.full(n_data, -1, dtype=np.int64)
+                if len(ks):
+                    numbers[ks] = val_sub[:, ci]
+                    decs[ks] = dec_sub[:, ci]
+                texts = [None] * n_data
+                if ctexts:
+                    for k, t in ctexts:
+                        texts[k] = t
+                columns.append(
+                    ColumnData(
+                        file=file_label,
+                        sheet=sheet_name,
+                        index=ci,
+                        header=header,
+                        values=numbers,
+                        texts=texts,
+                        decimals=decs,
+                        row_numbers=row_numbers,
+                        context=contexts.get(ci),
+                        block=bi,
+                        block_span=span,
+                        panel_start=ci in starts,
+                    )
+                )
+    # A context shared by every column (a single sheet title) adds no information.
+    if len({c.context for c in columns}) == 1:
+        for c in columns:
+            c.context = None
     return SheetData(
         file=file_label,
         path=path,
@@ -553,7 +971,12 @@ def discover_files(path: str | Path) -> list[Path]:
     return sorted(found, key=lambda x: x.relative_to(p).as_posix().lower())
 
 
-def read_file(path: Path, file_label: str | None = None) -> list[SheetData]:
+def read_file(
+    path: Path,
+    file_label: str | None = None,
+    max_rows: int | None = MAX_SHEET_ROWS,
+    warnings: list[str] | None = None,
+) -> list[SheetData]:
     """Parse a single Source Data file into one :class:`SheetData` per sheet.
 
     Raises:
@@ -563,17 +986,17 @@ def read_file(path: Path, file_label: str | None = None) -> list[SheetData]:
     label = file_label or path.name
     ext = path.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
-        grids: Iterable[tuple[str | None, Grid]] = _read_xlsx(path)
+        grids: Iterable[tuple[str | None, Grid]] = _read_xlsx(path, max_rows, warnings, label)
     elif ext == ".xls":
-        grids = _read_xls(path)
+        grids = _read_xls(path, max_rows, warnings, label)
     elif ext in (".csv", ".tsv"):
-        grids = _read_csv(path)
+        grids = _read_csv(path, max_rows, warnings, label)
     else:
         raise ValueError(f"unsupported file type: {path.suffix}")
     return [build_sheet(label, path, name, grid) for name, grid in grids]
 
 
-def load_sources(path: str | Path) -> LoadResult:
+def load_sources(path: str | Path, max_rows: int | None = MAX_SHEET_ROWS) -> LoadResult:
     """Load one file or every supported file under a directory.
 
     Unreadable files are recorded in ``LoadResult.warnings`` instead of
@@ -585,7 +1008,7 @@ def load_sources(path: str | Path) -> LoadResult:
     for f in discover_files(p):
         label = f.relative_to(root).as_posix() if p.is_dir() else f.name
         try:
-            sheets = read_file(f, label)
+            sheets = read_file(f, label, max_rows=max_rows, warnings=result.warnings)
         except Exception as exc:  # noqa: BLE001 - never crash on a bad file
             result.warnings.append(f"{label}: could not be read ({type(exc).__name__}: {exc})")
             continue

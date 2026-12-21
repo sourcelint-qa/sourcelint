@@ -18,14 +18,19 @@ def test_rules_registry_complete() -> None:
     expected = {
         "SL-PRNG-001",
         "SL-PRNG-002",
+        "SL-PRNG-003",
         "SL-DUP-001",
         "SL-DUP-002",
         "SL-STAT-001",
         "SL-STAT-002",
         "SL-STAT-003",
         "SL-STAT-004",
+        "SL-STAT-005",
+        "SL-STAT-006",
         "SL-EXCEL-001",
         "SL-EXCEL-002",
+        "SL-PRESET-001",
+        "SL-PRESET-002",
     }
     assert set(RULES.keys()) == expected
     for rid, spec in RULES.items():
@@ -195,3 +200,55 @@ def test_html_report_pagination_and_collapsible_groups() -> None:
 def test_cli_missing_path_returns_2(tmp_path: Path) -> None:
     rc = main(["scan", str(tmp_path / "nope"), "--quiet"])
     assert rc == 2
+
+
+def test_html_web_mode_and_diagnostics_heading() -> None:
+    from sourcelint.report import render_html
+    from sourcelint.scanner import ScanConfig, ScanResult
+
+    res = ScanResult(
+        target="study.xlsx", files=["study.xlsx"], n_sheets=1, n_columns=2,
+        n_numeric_columns=2, findings=[], warnings=["detector 'digits' failed"],
+        config=ScanConfig(), started_at="2026-12-18T00:00:00Z", duration_s=0.1,
+    )
+    html_out = render_html(res, show_values=False, web=True)
+    assert "--show-values" not in html_out
+    assert "Scanner Diagnostics &amp; Errors" in html_out
+    assert "<code>study.xlsx</code>" in html_out
+
+
+def test_cli_date_seeds_and_sprite_scale(tmp_path: Path) -> None:
+    import numpy as np
+
+    csv_path = tmp_path / "summary.csv"
+    vals = np.round(np.random.default_rng(20250923).standard_normal(16), 4)
+    lines = ["Item,N,Mean,SD,Signal"]
+    for i, v in enumerate(vals):
+        if i == 0:
+            lines.append(f"Q1,10,4.50,1.80,{v:.4f}")  # impossible on 1..5
+        elif i == 1:
+            lines.append(f"Q2,10,3.20,1.27,{v:.4f}")  # GRIMMER impossible
+        else:
+            lines.append(f"Q{i + 1},10,3.20,1.32,{v:.4f}")
+    csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    json_out = tmp_path / "out.json"
+    rc = main([
+        "scan", str(csv_path),
+        "--out", str(tmp_path / "out.md"),
+        "--json", str(json_out),
+        "--date-seeds", "20250920-20250925",
+        "--scale-min", "1",
+        "--scale-max", "5",
+        "--quiet",
+    ])
+    assert rc == 0
+    data = json.loads(json_out.read_text(encoding="utf-8"))
+    rules_hit = {f["rule_id"] for f in data["findings"]}
+    assert "SL-PRNG-001" in rules_hit
+    assert "SL-STAT-005" in rules_hit
+    assert "SL-STAT-006" in rules_hit
+
+    # Invalid scale args return exit code 2
+    assert main(["scan", str(csv_path), "--scale-min", "1", "--quiet"]) == 2
+    assert main(["scan", str(csv_path), "--scale-min", "5", "--scale-max", "1", "--quiet"]) == 2

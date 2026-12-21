@@ -1,4 +1,4 @@
-"""Placeholder, trivial-pattern and PRNG-sequence detection.
+﻿"""Placeholder, trivial-pattern and PRNG-sequence detection.
 
 Three families of checks live here:
 
@@ -24,6 +24,7 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 from functools import lru_cache
 from typing import Sequence
 
@@ -33,14 +34,68 @@ from ..io_utils import ColumnData, SheetData, column_letter
 from ..models import Finding, Location, Severity
 from ..rules import get_rule
 
-#: Seeds most frequently found in tutorials, notebooks and templates.
-DEFAULT_SEEDS: tuple[int, ...] = (0, 1, 2, 42, 123, 1234, 2024, 2025, 2026)
+#: Seeds most frequently found in tutorials, notebooks, scripts and templates.
+DEFAULT_SEEDS: tuple[int, ...] = (
+    0, 1, 2, 3, 4, 5, 7, 10,
+    42, 43, 44, 45,
+    100, 123, 666, 999, 1000, 1001, 1234, 12345,
+    2020, 2021, 2022, 2023, 2024, 2025, 2026,
+)
 
 #: Number of draws generated per reference stream (max detectable offset + length).
-DEFAULT_STREAM_LENGTH = 2000
+DEFAULT_STREAM_LENGTH = 10000
+
+#: Compact stream length used for optional ``YYYYMMDD`` calendar date seeds.
+DEFAULT_DATE_STREAM_LENGTH = 250
 
 #: Maximum number of values from a column used for the PRNG search window.
 MAX_PRNG_WINDOW = 64
+
+
+def expand_date_seeds(spec: str) -> tuple[int, ...]:
+    """Expand a date-seed specification into ``YYYYMMDD`` integer seeds.
+
+    Accepts comma-separated items of the form ``YYYY`` (full calendar year),
+    ``YYYY-YYYY`` (inclusive year range), ``YYYYMMDD`` (single date), or
+    ``YYYYMMDD-YYYYMMDD`` (inclusive date range).
+    """
+    def _parse_bound(token: str, *, is_end: bool) -> date:
+        t = token.strip()
+        if len(t) == 4 and t.isdigit():
+            y = int(t)
+            return date(y, 12, 31) if is_end else date(y, 1, 1)
+        if len(t) == 8 and t.isdigit():
+            return date(int(t[:4]), int(t[4:6]), int(t[6:8]))
+        raise ValueError(f"invalid date-seed token: {token!r} (expected YYYY or YYYYMMDD)")
+
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in spec.split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if "-" in p:
+            lo_s, hi_s = p.split("-", 1)
+            d0 = _parse_bound(lo_s, is_end=False)
+            d1 = _parse_bound(hi_s, is_end=True)
+        else:
+            d0 = _parse_bound(p, is_end=False)
+            d1 = _parse_bound(p, is_end=True)
+        if d1 < d0:
+            raise ValueError(f"date-seed range end precedes start: {p!r}")
+        if (d1 - d0).days > 7310:
+            raise ValueError(f"date-seed range exceeds 20 years: {p!r}")
+        cur = d0
+        step = timedelta(days=1)
+        while cur <= d1:
+            code = cur.year * 10000 + cur.month * 100 + cur.day
+            if code not in seen:
+                seen.add(code)
+                out.append(code)
+            cur += step
+    if not out:
+        raise ValueError("date-seed specification produced no valid dates")
+    return tuple(out)
 
 # --------------------------------------------------------------------------- #
 # Placeholders
@@ -67,9 +122,10 @@ _SENTINELS = (-999.0, -9999.0, -99999.0, 9999.0, 99999.0, 999999.0)
 _ID_LIKE_RE = re.compile(
     r"(?<![a-z])(id|ids|index|idx|no|nr|num|number|#|sample|subject|patient|"
     r"animal|mouse|mice|well|plate|rank|order|time|t|min|mins|minutes|sec|"
-    r"seconds|hours?|hrs?|h|days?|weeks?|months?|years?|dose|doses|conc|"
+    r"seconds|hours?|hrs?|h|days?|weeks?|months?|years?|dose|doses|conc|concn|"
     r"concentration|position|pos|distance|frame|cycle|replicate|rep|lane|"
-    r"trial|session|batch|group|x|wavelength|frequency|step|bin|level)(?![a-z])",
+    r"trial|session|batch|group|x|wavelength|frequency|freq|step|bin|bins|level|"
+    r"ph|ratio|peg|n/p|temp|temperature|voltage|current|m/z|mz)(?![a-z])",
     re.IGNORECASE,
 )
 
@@ -108,6 +164,45 @@ def is_arithmetic_sequence(values: np.ndarray, rtol: float = 1e-9) -> bool:
     diffs = np.diff(values)
     mean_d = float(np.mean(diffs))
     return float(np.std(diffs)) < rtol * max(1.0, abs(mean_d))
+
+
+def is_geometric_sequence(values: np.ndarray, rtol: float = 1e-6) -> bool:
+    """Return True for a strictly positive geometric progression (log-spaced bins)."""
+    if len(values) < 4 or not np.all(values > 0):
+        return False
+    ratios = values[1:] / values[:-1]
+    return bool(np.all(np.abs(ratios - ratios[0]) <= rtol * abs(ratios[0])) and ratios[0] != 1.0)
+
+
+def is_strictly_monotonic(values: np.ndarray, max_tie_fraction: float = 0.01) -> bool:
+    """Monotonic sequence; a tiny fraction of ties (repeated time stamps) is tolerated."""
+    if len(values) < 2:
+        return False
+    d = np.diff(values)
+    ties = int(np.sum(d == 0))
+    if ties > max_tie_fraction * len(d):
+        return False
+    return bool(np.all(d >= 0) or np.all(d <= 0))
+
+
+def is_axis_column(col: ColumnData, min_length: int = 5) -> bool:
+    """Heuristic: is this column an independent axis (x values, bins, doses, time)?
+
+    True if the header names an axis (``t (ms)``, ``Histogram bin center``,
+    ``Conc``...), or if the values are strictly monotonic and either form an
+    arithmetic/geometric progression or sit in the left-most column of a
+    side-by-side panel (the conventional x-axis position in Source Data).
+    """
+    if is_axis_or_metadata_header(col.header):
+        return True
+    v = col.numeric_values()
+    if len(v) < min_length or not is_strictly_monotonic(v):
+        return False
+    return bool(
+        getattr(col, "panel_start", False)
+        or is_arithmetic_sequence(v)
+        or is_geometric_sequence(v)
+    )
 
 
 def _column_labels(sheet: SheetData) -> dict[int, str]:
@@ -195,6 +290,7 @@ def detect_placeholders(sheet: SheetData) -> list[Finding]:
     return findings
 
 
+
 # --------------------------------------------------------------------------- #
 # Trivial numeric patterns
 # --------------------------------------------------------------------------- #
@@ -267,13 +363,34 @@ def column_is_trivial(col: ColumnData, min_length: int = 6) -> bool:
     return length == len(v) and len(v) >= min(min_length, 3)
 
 
+_DISTRIBUTION_HEADER_RE = re.compile(
+    r"^\s*(frequency|freq|counts?|events|probability|density|pdf|percent(?:age)?|%)\b",
+    re.IGNORECASE,
+)
+
+
+def _precedes_distribution_column(sheet: SheetData, col: ColumnData) -> bool:
+    """True if the next column (same block) is a histogram y-column (``Frequency``...)."""
+    nxt = next(
+        (c for c in sheet.columns if c.index == col.index + 1 and c.block == col.block), None
+    )
+    return bool(nxt and nxt.header and _DISTRIBUTION_HEADER_RE.match(nxt.header))
+
+
 def detect_trivial_patterns(sheet: SheetData, min_length: int = 6) -> list[Finding]:
     """Flag constant columns, arithmetic progressions, repeated blocks and sentinels."""
     findings: list[Finding] = []
     rule_spec = get_rule("SL-PRNG-002")
     for col in sheet.numeric_columns():
         nums = col.numeric_values()
-        id_like = is_id_like(col.header)
+        id_like = is_id_like(col.header) or is_axis_or_metadata_header(col.header)
+        # Structural x-axis (left-most monotonic column of a panel, or an axis header):
+        # exact progressions there are expected and not worth a note.
+        structural_axis = is_axis_column(col) and (
+            col.panel_start
+            or is_axis_or_metadata_header(col.header)
+            or _precedes_distribution_column(sheet, col)
+        )
 
         if len(nums) >= 5 and np.ptp(nums) == 0:
             findings.append(
@@ -295,9 +412,13 @@ def detect_trivial_patterns(sheet: SheetData, min_length: int = 6) -> list[Findi
             ap_start, ap_len = longest_arithmetic_run(v, atol)
             whole_run = ap_len == len(v)
             if ap_len >= min_length and (whole_run or ap_len >= 8):
+                if structural_axis and whole_run:
+                    continue
                 step = float(v[ap_start + 1] - v[ap_start])
-                index_like = id_like or (
-                    whole_run and abs(step - 1) < 1e-9 and float(v[0]) in (0.0, 1.0)
+                index_like = (
+                    id_like
+                    or (whole_run and abs(step - 1) < 1e-9 and float(v[0]) in (0.0, 1.0))
+                    or (whole_run and ap_len >= 50)
                 )
                 sev = Severity.INFO if index_like else Severity.WARN
                 findings.append(
@@ -360,6 +481,7 @@ def detect_trivial_patterns(sheet: SheetData, min_length: int = 6) -> list[Findi
                 )
             )
     return findings
+
 
 
 # --------------------------------------------------------------------------- #
@@ -495,7 +617,494 @@ def _matched_extent(col_vals: np.ndarray, stream: np.ndarray, offset: int, a: fl
     return int(avail if ok.all() else np.argmin(ok))
 
 
+#: Maximum rows and total row-scan cells per block for horizontal PRNG checks.
+_MAX_ROW_SCANS_PER_BLOCK = 2000
+_MAX_ROW_CELLS_PER_BLOCK = 60_000
+
+
+def _row_sequences(sheet: SheetData, min_len: int) -> list[tuple[str, int, np.ndarray, np.ndarray, list[ColumnData]]]:
+    """Horizontal sequences: runs of numeric cells across adjacent columns of one row.
+
+    Wide layouts (one row per model/subject, one column per fold/time point)
+    store generated sequences row-wise. Very large tables are strided to stay
+    within a fixed cell budget while always keeping the top rows.
+    """
+    out = []
+    by_block: dict[int, list[ColumnData]] = {}
+    for c in sheet.columns:
+        by_block.setdefault(c.block, []).append(c)
+    for cols in by_block.values():
+        cols = sorted(cols, key=lambda c: c.index)
+        if len(cols) < min_len:
+            continue
+        vals = np.vstack([c.values for c in cols]).T  # rows x cols
+        decs = np.vstack([c.decimals for c in cols]).T
+        idx = np.array([c.index for c in cols])
+        fin_mat = np.isfinite(vals)
+        cand_rows = np.flatnonzero(fin_mat.sum(axis=1) >= min_len)
+        if len(cand_rows) == 0:
+            continue
+        row_cap = max(20, min(_MAX_ROW_SCANS_PER_BLOCK, _MAX_ROW_CELLS_PER_BLOCK // len(cols)))
+        if len(cand_rows) > row_cap:
+            head_n = row_cap // 2
+            head = cand_rows[:head_n]
+            tail = cand_rows[head_n:]
+            pick = np.linspace(0, len(tail) - 1, row_cap - head_n).astype(np.int64)
+            cand_rows = np.concatenate([head, tail[np.unique(pick)]])
+        row_nums = cols[0].row_numbers
+        for ri in cand_rows.tolist():
+            row = vals[ri]
+            fin = fin_mat[ri]
+            start = None
+            for j in range(len(row) + 1):
+                ok = j < len(row) and fin[j] and (start is None or idx[j] == idx[j - 1] + 1)
+                if ok and start is None:
+                    start = j
+                    continue
+                if not ok and start is not None:
+                    if j - start >= min_len:
+                        rn = int(row_nums[ri])
+                        out.append((f"row{rn}:{start}", rn, row[start:j], decs[ri, start:j],
+                                    cols[start:j]))
+                    start = j if (j < len(row) and fin[j]) else None
+    return out
+
+
 def detect_prng_sequences(
+    sheet: SheetData,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    stream_length: int = DEFAULT_STREAM_LENGTH,
+    min_length: int = 6,
+    corr_threshold: float = 0.9999,
+    date_seeds: Sequence[int] = (),
+    date_stream_length: int = DEFAULT_DATE_STREAM_LENGTH,
+) -> list[Finding]:
+    """Detect numeric runs reproducing seeded PRNG output (``SL-PRNG-001``).
+
+    Every column run and every row run of >= 8 numeric cells is searched with
+    the ordinal-pattern index of :mod:`.prng_index` over NumPy, Python,
+    MATLAB, R and Java generators. Matches survive groups that were rescaled
+    separately, clipped cells and repeated blocks; only statistically
+    overwhelming matches are reported. When ``date_seeds`` is supplied (e.g.
+    via ``--date-seeds 2024-2026``), a compact secondary index searches
+    ``YYYYMMDD`` calendar seeds up to ``date_stream_length`` draws.
+    """
+    from .prng_index import WINDOW, _tolerances, default_index, match_sequence
+
+    index = default_index(seeds, max(int(stream_length), WINDOW + 1))
+    date_index = (
+        default_index(date_seeds, max(int(date_stream_length), WINDOW + 1))
+        if date_seeds
+        else None
+    )
+    rule_spec = get_rule("SL-PRNG-001")
+    findings: list[Finding] = []
+    seen: set[bytes] = set()
+
+    def emit(segs, idx_ref, loc_fn, y: np.ndarray, decs: np.ndarray, label_scope: str) -> None:
+        tol_all = _tolerances(y, decs)
+        by_stream: dict[int, list] = {}
+        for s in segs:
+            by_stream.setdefault(s.stream, []).append(s)
+        for si, group in by_stream.items():
+            ref = idx_ref.streams[si]
+            first, last = min(s.first for s in group), max(s.last for s in group)
+            matched = len(set().union(*(set(s.positions.tolist()) for s in group)))
+            g0 = group[0]
+            draws = ", ".join(f"#{s.offset}-#{s.offset + s.last - s.first}" for s in group[:4])
+            exact = all(
+                np.all(
+                    ~np.isfinite(y[s.first : s.last + 1])
+                    | (np.abs(y[s.first : s.last + 1]
+                              - idx_ref.matrix[si, s.offset : s.offset + s.last - s.first + 1])
+                       <= 1.05 * tol_all[s.first : s.last + 1])
+                    | (np.abs(y[s.first : s.last + 1] - (s.a * idx_ref.matrix[
+                        si, s.offset : s.offset + s.last - s.first + 1] + s.b))
+                       > 1.05 * tol_all[s.first : s.last + 1])  # unmatched (clipped) cells
+                )
+                and abs(s.a - 1) < 1e-3 and abs(s.b) < 1e-3 * max(1.0, abs(s.a))
+                for s in group
+            )
+            scales = {(round(s.a, 6), round(s.b, 6)) for s in group}
+            x = np.concatenate([idx_ref.matrix[si, s.offset : s.offset + s.last - s.first + 1]
+                                for s in group])
+            yy = np.concatenate([y[s.first : s.last + 1] for s in group])
+            fin = np.isfinite(yy)
+            r = float(abs(np.corrcoef(x[fin], yy[fin])[0, 1])) if fin.sum() > 2 else 1.0
+            how = "exactly" if exact else (
+                "as a*x + b" if len(scales) == 1 else f"in {len(group)} separately rescaled segments"
+            )
+            span = last - first + 1
+            findings.append(
+                Finding(
+                    rule_spec.rule_id,
+                    "Seeded PRNG sequence (exact match)" if exact
+                    else "Seeded PRNG sequence (linear transform)",
+                    Severity.HIGH if matched >= 10 else Severity.WARN,
+                    0.99 if matched >= 10 else 0.85,
+                    loc_fn(first, last + 1),
+                    f"{matched} of {span} consecutive "
+                    f"{(label_scope + ' ') if label_scope else ''}values reproduce `{ref.call}` "
+                    f"{how} (within displayed rounding; draws {draws}).",
+                    rule_spec.recommended_action,
+                    details={
+                        "kind": "PRNG-EXACT" if exact else "PRNG-LINEAR",
+                        "seed": ref.seed,
+                        "generator": ref.call,
+                        "draw_offset": g0.offset,
+                        "matched_values": matched,
+                        "segments": len(group),
+                        "pearson_r": round(r, 8),
+                        "evidence_digits": round(sum(s.info for s in group), 1),
+                    },
+                    evidence={"a": g0.a, "b": g0.b},
+                )
+            )
+
+    for col in sheet.numeric_columns()[:_MAX_PRNG_COLS_PER_SHEET]:
+        if column_is_trivial(col) or is_strictly_monotonic(col.numeric_values()):
+            continue
+        for start, stop in col.numeric_runs(WINDOW):
+            y = col.values[start:stop]
+            key = y.tobytes()
+            if key in seen or len(np.unique(y)) < 5:
+                continue
+            seen.add(key)
+            decs = col.decimals[start:stop]
+            segs = match_sequence(y, decs, index)
+            if segs:
+                emit(segs, index, lambda a, b, s=start, c=col: c.location(s + a, s + b), y, decs, "")
+            elif date_index is not None:
+                dsegs = match_sequence(y, decs, date_index)
+                if dsegs:
+                    emit(dsegs, date_index, lambda a, b, s=start, c=col: c.location(s + a, s + b),
+                         y, decs, "")
+    for _key, rn, y, decs, cols in _row_sequences(sheet, WINDOW):
+        key = b"row" + y.tobytes()
+        if key in seen or len(np.unique(y)) < 5:
+            continue
+        seen.add(key)
+        segs = match_sequence(y, decs, index)
+        if segs:
+            emit(
+                segs,
+                index,
+                lambda a, b, cs=cols, r=rn: Location(
+                    sheet.file, sheet.sheet, f"row {r}: {cs[a].letter}-{cs[b - 1].letter}", r, r
+                ),
+                y,
+                decs,
+                "row",
+            )
+        elif date_index is not None:
+            dsegs = match_sequence(y, decs, date_index)
+            if dsegs:
+                emit(
+                    dsegs,
+                    date_index,
+                    lambda a, b, cs=cols, r=rn: Location(
+                        sheet.file, sheet.sheet, f"row {r}: {cs[a].letter}-{cs[b - 1].letter}", r, r
+                    ),
+                    y,
+                    decs,
+                    "row",
+                )
+    return findings
+
+
+# --------------------------------------------------------------------------- #
+# SL-PRNG-003: Additive PRNG noise on smooth curves and replicate residuals
+# --------------------------------------------------------------------------- #
+_MAX_PRNG_COLS_PER_SHEET = 500
+_MAX_NOISE_PAIR_COLS = 60
+_MAX_NOISE_PAIR_ROWS = 100
+
+
+def _fast_corr(a: np.ndarray, b: np.ndarray) -> float:
+    """Fast scalar Pearson correlation without np.corrcoef matrix overhead."""
+    ac = a - a.mean()
+    bc = b - b.mean()
+    denom = float(np.sqrt(np.dot(ac, ac) * np.dot(bc, bc)))
+    return float(np.dot(ac, bc) / denom) if denom > 0 else 0.0
+
+
+def detect_prng_noise(
+    sheet: SheetData,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    stream_length: int = DEFAULT_STREAM_LENGTH,
+    exclude_columns: set[tuple[int, int]] | None = None,
+) -> list[Finding]:
+    """Detect seeded PRNG additive/multiplicative noise (``SL-PRNG-003``).
+
+    Two complementary passes:
+    1. **Smooth-trend noise**: matches second differences ``diff(y, 2)`` against
+       second differences of reference PRNG streams (and ``log10(y)`` for
+       wide-dynamic-range positive series), catching smooth curves or linear
+       trends with synthetic seeded noise added.
+    2. **Pairwise replicate residual / ratio**: for correlated non-identical
+       column pairs (or row pairs in wide tables), checks whether the linear
+       regression residual ``y2 - (c1*y1 + c0)`` or ratio ``y2 / y1`` reproduces
+       a seeded PRNG stream.
+    """
+    from .prng_index import (
+        WINDOW,
+        default_diff2_index,
+        default_index,
+        match_noise_sequence,
+        match_residual_sequence,
+        match_sequence,
+    )
+
+    length = max(int(stream_length), WINDOW + 3)
+    base_idx = default_index(seeds, length)
+    d2_idx = default_diff2_index(seeds, length)
+    rule_spec = get_rule("SL-PRNG-003")
+    excluded = exclude_columns or set()
+    findings: list[Finding] = []
+    flagged_cols: set[tuple[int, int]] = set(excluded)
+    seen_runs: set[bytes] = set()
+
+    # Pass 1: Smooth-trend / linear-trend additive noise via second differences
+    for col in sheet.numeric_columns()[:_MAX_PRNG_COLS_PER_SHEET]:
+        col_key = (col.block, col.index)
+        if col_key in flagged_cols or column_is_trivial(col) or is_strictly_monotonic(col.numeric_values()):
+            continue
+        for start, stop in col.numeric_runs(16):
+            y = col.values[start:stop]
+            if len(np.unique(y)) < 8:
+                continue
+            rkey = y.tobytes()
+            if rkey in seen_runs:
+                continue
+            seen_runs.add(rkey)
+            segs = match_noise_sequence(y, base_idx, d2_idx, min_len=16, transform="linear")
+            if not segs and np.all(y > 0) and float(y.max() / y.min()) > 100.0:
+                segs = match_noise_sequence(
+                    np.log10(y), base_idx, d2_idx, min_len=16, transform="log10"
+                )
+            if not segs:
+                continue
+            flagged_cols.add(col_key)
+            s0 = segs[0]
+            ref = base_idx.streams[s0.stream]
+            how = "log-scale fluctuations" if s0.transform == "log10" else "fluctuations around a smooth trend"
+            findings.append(
+                Finding(
+                    rule_spec.rule_id,
+                    "Seeded PRNG noise on smooth trend",
+                    Severity.HIGH,
+                    0.97,
+                    col.location(start + s0.first, start + s0.last + 1),
+                    f"Second-difference {how} across {s0.matched} consecutive values "
+                    f"reproduce `{ref.call}` (draws #{s0.offset}-#{s0.offset + s0.matched - 1}; "
+                    f"r = {s0.pearson_r:.5f}, Spearman rho = {s0.spearman_r:.4f}, "
+                    f"{s0.mad_reduction:.0f}x smoothness gain after subtracting PRNG).",
+                    rule_spec.recommended_action,
+                    details={
+                        "kind": "PRNG-NOISE-CURVE",
+                        "seed": ref.seed,
+                        "generator": ref.call,
+                        "draw_offset": s0.offset,
+                        "matched_values": s0.matched,
+                        "pearson_r": round(s0.pearson_r, 6),
+                        "spearman_r": round(s0.spearman_r, 5),
+                        "mad_reduction": s0.mad_reduction,
+                        "evidence_digits": s0.evidence_digits,
+                        "transform": s0.transform,
+                    },
+                    evidence={"scale": s0.a},
+                )
+            )
+            break
+
+    # Pass 2A: Top-1 correlated partner column regression residual & ratio per block (O(N) matches)
+    by_block: dict[int, list[ColumnData]] = {}
+    for c in sheet.numeric_columns():
+        blk = by_block.get(c.block)
+        if blk is not None and len(blk) >= _MAX_NOISE_PAIR_COLS:
+            continue
+        if not column_is_trivial(c) and not is_strictly_monotonic(c.numeric_values()):
+            by_block.setdefault(c.block, []).append(c)
+
+    for bi, cols in by_block.items():
+        if len(cols) < 2:
+            continue
+        cand_cols = cols[:_MAX_NOISE_PAIR_COLS]
+        # Find each column's single strongest non-identical correlated partner
+        best_partner: dict[int, tuple[float, int, np.ndarray]] = {}
+        for i in range(len(cand_cols)):
+            c1 = cand_cols[i]
+            for j in range(i + 1, len(cand_cols)):
+                c2 = cand_cols[j]
+                if (bi, c1.index) in flagged_cols and (bi, c2.index) in flagged_cols:
+                    continue
+                m = c1.numeric_mask & c2.numeric_mask
+                if int(m.sum()) < 12:
+                    continue
+                idx_m = np.flatnonzero(m)
+                a, b = c1.values[idx_m], c2.values[idx_m]
+                if np.ptp(a) == 0 or np.ptp(b) == 0:
+                    continue
+                r = _fast_corr(a, b)
+                if not np.isfinite(r) or abs(r) < 0.70 or abs(r) >= 0.9999:
+                    continue
+                ar = abs(r)
+                if ar > best_partner.get(i, (0.0, -1, idx_m))[0]:
+                    best_partner[i] = (ar, j, idx_m)
+                if ar > best_partner.get(j, (0.0, -1, idx_m))[0]:
+                    best_partner[j] = (ar, i, idx_m)
+
+        tested_pairs: set[tuple[int, int]] = set()
+        for dst_i, (_ar, src_i, idx_m) in best_partner.items():
+            dst, src = cand_cols[dst_i], cand_cols[src_i]
+            if (bi, dst.index) in flagged_cols:
+                continue
+            x, y = src.values[idx_m], dst.values[idx_m]
+            res_hits = match_residual_sequence(x, y, dst.decimals[idx_m], base_idx)
+            if res_hits:
+                s0, slope = res_hits[0]
+                ref = base_idx.streams[s0.stream]
+                flagged_cols.add((bi, dst.index))
+                findings.append(
+                    Finding(
+                        rule_spec.rule_id,
+                        "Seeded PRNG noise added to correlated column",
+                        Severity.HIGH,
+                        0.98,
+                        dst.location(int(idx_m[s0.first]), int(idx_m[s0.last]) + 1),
+                        f"Linear-regression residual of this column against {src.label} "
+                        f"reproduces `{ref.call}` across {s0.matched} values "
+                        f"(draws #{s0.offset}-#{s0.offset + s0.last - s0.first}).",
+                        rule_spec.recommended_action,
+                        related=[src.location(int(idx_m[s0.first]), int(idx_m[s0.last]) + 1)],
+                        details={
+                            "kind": "PRNG-NOISE-RESIDUAL",
+                            "seed": ref.seed,
+                            "generator": ref.call,
+                            "draw_offset": s0.offset,
+                            "matched_values": s0.matched,
+                            "evidence_digits": round(s0.info, 1),
+                        },
+                        evidence={"slope": slope, "a": s0.a, "b": s0.b},
+                    )
+                )
+                continue
+            pair_key = (min(src_i, dst_i), max(src_i, dst_i))
+            if pair_key in tested_pairs:
+                continue
+            tested_pairs.add(pair_key)
+            r = _fast_corr(x, y)
+            if r >= 0.90 and np.all(x > 0) and np.all(y > 0):
+                d_min = int(min(src.decimals[idx_m].max(initial=0), dst.decimals[idx_m].max(initial=0)))
+                if d_min >= 2:
+                    rat = y / x
+                    decs_rat = np.full(len(rat), min(d_min, 5), dtype=np.int64)
+                    segs = match_sequence(rat, decs_rat, base_idx)
+                    if segs:
+                        s0 = segs[0]
+                        ref = base_idx.streams[s0.stream]
+                        flagged_cols.add((bi, dst.index))
+                        findings.append(
+                            Finding(
+                                rule_spec.rule_id,
+                                "Seeded PRNG multiplicative jitter between columns",
+                                Severity.HIGH,
+                                0.98,
+                                dst.location(int(idx_m[s0.first]), int(idx_m[s0.last]) + 1),
+                                f"Element-wise ratio relative to {src.label} reproduces `{ref.call}` "
+                                f"across {s0.matched} values (draws #{s0.offset}-#{s0.offset + s0.last - s0.first}).",
+                                rule_spec.recommended_action,
+                                related=[src.location(int(idx_m[s0.first]), int(idx_m[s0.last]) + 1)],
+                                details={
+                                    "kind": "PRNG-NOISE-RATIO",
+                                    "seed": ref.seed,
+                                    "generator": ref.call,
+                                    "draw_offset": s0.offset,
+                                    "matched_values": s0.matched,
+                                    "evidence_digits": round(s0.info, 1),
+                                },
+                                evidence={"a": s0.a, "b": s0.b},
+                            )
+                        )
+
+    # Pass 2B: Top-1 correlated partner row ratio noise in wide tables (copied samples + jitter)
+    by_block_all: dict[int, list[ColumnData]] = {}
+    for c in sheet.columns:
+        if c.n_numeric >= 2:
+            by_block_all.setdefault(c.block, []).append(c)
+    for bi, cols in by_block_all.items():
+        cols = sorted(cols, key=lambda c: c.index)
+        if len(cols) < 12:
+            continue
+        vals = np.vstack([c.values for c in cols]).T  # (n_rows, n_cols)
+        n_rows = vals.shape[0]
+        if not (2 <= n_rows <= _MAX_NOISE_PAIR_ROWS):
+            continue
+        decs_mat = np.vstack([c.decimals for c in cols]).T
+        row_nums = cols[0].row_numbers
+        valid_rows = [ri for ri in range(n_rows) if int(np.isfinite(vals[ri]).sum()) >= 12]
+        if len(valid_rows) < 2:
+            continue
+        best_row_partner: dict[int, tuple[float, int]] = {}
+        for a_idx in range(len(valid_rows)):
+            ri = valid_rows[a_idx]
+            row_i = vals[ri]
+            for b_idx in range(a_idx + 1, len(valid_rows)):
+                rj = valid_rows[b_idx]
+                row_j = vals[rj]
+                m = np.isfinite(row_i) & np.isfinite(row_j) & (row_i > 0) & (row_j > 0)
+                if int(m.sum()) < 12:
+                    continue
+                x, y = row_i[m], row_j[m]
+                if np.ptp(x) == 0 or np.ptp(y) == 0:
+                    continue
+                r = _fast_corr(x, y)
+                if not np.isfinite(r) or r < 0.92 or r >= 0.9999:
+                    continue
+                if r > best_row_partner.get(rj, (0.0, -1))[0]:
+                    best_row_partner[rj] = (r, ri)
+        for rj, (_r, ri) in best_row_partner.items():
+            row_i, row_j = vals[ri], vals[rj]
+            m = np.isfinite(row_i) & np.isfinite(row_j) & (row_i > 0) & (row_j > 0)
+            d_min = int(min(decs_mat[ri, m].max(initial=0), decs_mat[rj, m].max(initial=0)))
+            if d_min < 2:
+                continue
+            rat = row_j[m] / row_i[m]
+            segs = match_sequence(rat, np.full(len(rat), min(d_min, 5), dtype=np.int64), base_idx)
+            if segs:
+                s0 = segs[0]
+                ref = base_idx.streams[s0.stream]
+                rn_i, rn_j = int(row_nums[ri]), int(row_nums[rj])
+                pos_cols = np.flatnonzero(m)
+                c_first = cols[int(pos_cols[s0.first])].letter
+                c_last = cols[int(pos_cols[s0.last])].letter
+                findings.append(
+                    Finding(
+                        rule_spec.rule_id,
+                        "Seeded PRNG multiplicative jitter between rows",
+                        Severity.HIGH,
+                        0.98,
+                        Location(sheet.file, sheet.sheet, f"row {rn_j}: {c_first}-{c_last}", rn_j, rn_j),
+                        f"Element-wise ratio of row {rn_j} relative to row {rn_i} reproduces "
+                        f"`{ref.call}` across {s0.matched} values "
+                        f"(draws #{s0.offset}-#{s0.offset + s0.last - s0.first}).",
+                        rule_spec.recommended_action,
+                        related=[Location(sheet.file, sheet.sheet, f"row {rn_i}: {c_first}-{c_last}", rn_i, rn_i)],
+                        details={
+                            "kind": "PRNG-NOISE-ROW-RATIO",
+                            "seed": ref.seed,
+                            "generator": ref.call,
+                            "draw_offset": s0.offset,
+                            "matched_values": s0.matched,
+                            "evidence_digits": round(s0.info, 1),
+                        },
+                        evidence={"a": s0.a, "b": s0.b},
+                    )
+                )
+    return findings
+
+
+def _legacy_detect_prng_sequences(
     sheet: SheetData,
     seeds: Sequence[int] = DEFAULT_SEEDS,
     stream_length: int = DEFAULT_STREAM_LENGTH,
@@ -567,3 +1176,4 @@ def detect_prng_sequences(
                 )
                 break
     return findings
+

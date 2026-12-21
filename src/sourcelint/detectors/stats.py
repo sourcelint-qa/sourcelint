@@ -1,4 +1,4 @@
-"""Statistical sanity checks: GRIM, summary rows, repeated error values, terminal digits.
+﻿"""Statistical sanity checks: GRIM, GRIMMER, SPRITE, summary rows, repeated error values, terminal digits.
 
 * ``SL-STAT-001`` (:func:`check_grim_table`): GRIM test (Brown & Heathers, 2017)
   for means of integer-valued data.
@@ -9,6 +9,11 @@
   across independent groups/columns.
 * ``SL-STAT-004`` (:func:`check_terminal_digits`): informational chi-square
   note on terminal digits (``N >= 50``).
+* ``SL-STAT-005`` (:func:`check_grimmer_table`): GRIMMER test (Anaya 2016;
+  Allard 2018) for SD/SEM granularity and parity on integer-valued data.
+* ``SL-STAT-006`` (:func:`check_sprite_table`): continuous ``[Min, Max]``
+  variance-bounds impossibility test and exact integer SPRITE feasibility
+  check (Heathers et al., 2018).
 """
 
 from __future__ import annotations
@@ -23,7 +28,10 @@ from scipy import stats as sps
 from ..io_utils import SheetData, column_letter
 from ..models import Finding, Location, Severity
 from ..rules import get_rule
-from .prng import column_is_trivial, is_id_like, rounding_tolerance
+from .prng import column_is_trivial, is_axis_column, is_id_like, rounding_tolerance
+
+#: Above this many displayed decimals, values are treated as computed (float noise).
+_MAX_TERMINAL_DECIMALS = 6
 
 _MEAN_HEADER_RE = re.compile(r"^\s*(mean|average|avg|m)\b", re.IGNORECASE)
 _N_HEADER_RE = re.compile(r"^\s*(n|count|sample size)\b", re.IGNORECASE)
@@ -32,6 +40,12 @@ _ERR_HEADER_RE = re.compile(
     r"standard\s+(?:deviation|error))(?:\b|$)",
     re.IGNORECASE,
 )
+_SEM_HEADER_RE = re.compile(
+    r"(?:^|\b)(sem|s\.e\.m\.?|std\.?\s*err(?:or)?|standard\s+error)(?:\b|$)",
+    re.IGNORECASE,
+)
+_MIN_HEADER_RE = re.compile(r"^\s*(min|minimum)\b", re.IGNORECASE)
+_MAX_HEADER_RE = re.compile(r"^\s*(max|maximum)\b", re.IGNORECASE)
 
 
 # --------------------------------------------------------------------------- #
@@ -173,7 +187,7 @@ def check_summary_rows(sheet: SheetData) -> list[Finding]:
         prev = sr.row_number
         block = (row_numbers > boundary) & (row_numbers < sr.row_number)
         for ci, reported in sorted(sr.values.items()):
-            col = sheet.column_by_index(ci)
+            col = sheet.column_by_index(ci, sr.row_number)
             if col is None:
                 continue
             mask = block & col.numeric_mask
@@ -252,7 +266,7 @@ def check_repeated_summary_values(sheets: list[SheetData]) -> list[Finding]:
                 dec = sr.decimals.get(ci, 0)
                 if not _is_multi_decimal_non_trivial(val, dec):
                     continue
-                col = sh.column_by_index(ci)
+                col = sh.column_by_index(ci, sr.row_number)
                 col_label = col.label if col is not None else column_letter(ci)
                 raw_sig: bytes | None = None
                 if col is not None and col.n_numeric >= 2:
@@ -400,14 +414,15 @@ def terminal_digit_test(values: np.ndarray, decimals: int) -> tuple[int, float, 
     """
     if decimals < 0 or decimals > 6:
         return None
-    ints = np.round(np.abs(values) * 10.0**decimals).astype(np.int64)
-    ints = ints[ints >= 100]
-    if len(ints) == 0:
+    scaled = np.round(np.abs(values) * 10.0**decimals)
+    scaled = scaled[np.isfinite(scaled) & (scaled >= 100) & (scaled < 9.2e18)]
+    if len(scaled) == 0:
         return None
-    counts = np.bincount(ints % 10, minlength=10)
+    digits = (scaled.astype(np.int64) % 10).astype(np.intp)
+    counts = np.bincount(digits, minlength=10)
     res = sps.chisquare(counts)
     p_low = float(sps.chi2.cdf(res.statistic, df=9))
-    return int(len(ints)), float(res.pvalue), p_low
+    return int(len(digits)), float(res.pvalue), p_low
 
 
 def check_terminal_digits(
@@ -419,8 +434,27 @@ def check_terminal_digits(
     for col in sheet.numeric_columns():
         if col.n_numeric < min_n or is_id_like(col.header) or column_is_trivial(col):
             continue
+        if is_axis_column(col):
+            continue
         v = col.numeric_values()
-        dec = int(col.decimals[col.numeric_mask].max(initial=0))
+        decs = col.decimals[col.numeric_mask]
+        # Use the modal display precision; values carrying many more decimals are
+        # computed quantities (ratios, normalisations) whose last digit is float noise.
+        dec_vals, dec_counts = np.unique(decs, return_counts=True)
+        dec = int(dec_vals[np.argmax(dec_counts)])
+        if dec > _MAX_TERMINAL_DECIMALS:
+            continue
+        # Fixed-decimal data lose only trailing zeros (~10% of values one decimal short).
+        # If far fewer values sit at the modal precision, the column was rounded to
+        # significant figures (precision varies with magnitude) and the last displayed
+        # digit position is not comparable across values.
+        if dec > 0 and dec_counts.max() / len(decs) < 0.8:
+            continue
+        v = v[decs <= dec]
+        # Quantised data (photon counts scaled by a constant, binned values) take only a
+        # handful of distinct levels; terminal digits then carry no information.
+        if len(np.unique(v)) < max(20, 0.1 * len(v)):
+            continue
         res = terminal_digit_test(v, dec)
         if res is None or res[0] < min_n:
             continue
@@ -454,4 +488,594 @@ def check_terminal_digits(
                 },
             )
         )
+    return findings
+
+
+# --------------------------------------------------------------------------- #
+# SL-STAT-005: GRIMMER (SD / SEM granularity & parity test)
+# --------------------------------------------------------------------------- #
+def _grim_valid_sums(mean: float, n: int, mean_decimals: int, n_items: int = 1) -> list[int]:
+    """Return all integer scaled sums ``Y = sum(k * x_i)`` consistent with ``mean``."""
+    units = n * n_items
+    tol = 0.5 * 10.0 ** (-mean_decimals) + 1e-9
+    centre = mean * units
+    out: list[int] = []
+    for total in range(math.floor(centre) - 1, math.ceil(centre) + 2):
+        if abs(total / units - mean) <= tol:
+            out.append(total)
+    return out
+
+
+def _min_int_sum_squares(n: int, total: int) -> int:
+    """Minimum possible ``sum(y_i^2)`` over ``n`` integers summing to ``total``."""
+    q, r = divmod(total, n)
+    return (n - r) * q * q + r * (q + 1) * (q + 1)
+
+
+def grimmer_applicable(
+    sd: float,
+    n: int,
+    mean_decimals: int,
+    sd_decimals: int,
+    n_items: int = 1,
+    *,
+    is_sem: bool = False,
+) -> bool:
+    """True when GRIMMER has real granularity power for ``(sd, n, decimals)``.
+
+    Requires ``n >= 2``, GRIM applicability on the mean, ``sd >= 0``, and an
+    error tolerance narrow enough that fewer than 2 integer sum-of-squares
+    values (i.e. < 1 parity-matched candidate on average) fall inside the
+    rounding interval.
+    """
+    if n < 2 or n_items <= 0 or sd_decimals < 1 or not math.isfinite(sd) or sd < 0:
+        return False
+    if not grim_applicable(n, mean_decimals, n_items):
+        return False
+    tol = 0.5 * 10.0 ** (-sd_decimals) + 1e-9
+    scale = math.sqrt(n) if is_sem else 1.0
+    lo_sd = max(0.0, (sd - tol) * scale)
+    hi_sd = (sd + tol) * scale
+    span_q = (n_items * n_items) * (n - 1) * (hi_sd * hi_sd - lo_sd * lo_sd)
+    return span_q < 2.0
+
+
+def grimmer_consistent(
+    mean: float,
+    sd: float,
+    n: int,
+    mean_decimals: int,
+    sd_decimals: int,
+    n_items: int = 1,
+    *,
+    is_sem: bool = False,
+) -> bool:
+    """Return True if ``(mean, sd)`` can arise from ``n`` integer-valued scores.
+
+    Implements the Anaya (2016) / Allard (2018) GRIMMER granularity and parity
+    tests for both sample SD (``ddof=1``) and population SD (``ddof=0``), as
+    well as multi-item integer scales (``n_items > 1``) and reported SEMs
+    (``is_sem=True``).
+    """
+    if n < 2 or n_items <= 0:
+        raise ValueError("n must be >= 2 and n_items must be positive")
+    if mean_decimals < 0 or sd_decimals < 0:
+        raise ValueError("decimals must be >= 0")
+    if sd < 0 or not (math.isfinite(mean) and math.isfinite(sd)):
+        return False
+
+    sums = _grim_valid_sums(mean, n, mean_decimals, n_items)
+    if not sums:
+        return False
+
+    tol_e = 0.5 * 10.0 ** (-sd_decimals) + 1e-9
+    scale = math.sqrt(n) if is_sem else 1.0
+    lo_sd = max(0.0, (sd - tol_e) * scale)
+    hi_sd = (sd + tol_e) * scale
+    k2 = n_items * n_items
+
+    for total in sums:
+        q_min = _min_int_sum_squares(n, total)
+        parity = total & 1
+        mean_term = (total * total) / n
+        for denom in (n - 1, n):
+            q_lo = max(q_min, math.ceil(k2 * denom * lo_sd * lo_sd + mean_term - 1e-9))
+            q_hi = math.floor(k2 * denom * hi_sd * hi_sd + mean_term + 1e-9)
+            if q_lo > q_hi:
+                continue
+            q_start = q_lo + ((q_lo & 1) ^ parity)
+            if q_start > q_hi:
+                continue
+            # Check the closest parity-valid candidates around the target Q
+            q_target = k2 * denom * (sd * scale) ** 2 + mean_term
+            q_mid = int(round(q_target))
+            q_mid = max(q_start, min(q_hi, q_mid))
+            if (q_mid & 1) != parity:
+                cands = [q for q in (q_mid - 1, q_mid + 1) if q_start <= q <= q_hi]
+            else:
+                cands = [q for q in (q_mid - 2, q_mid, q_mid + 2) if q_start <= q <= q_hi]
+            if not cands:
+                cands = [q_start]
+            for q_val in cands:
+                if n == 2:
+                    # For N=2: 2*(y1^2 + y2^2) - (y1 + y2)^2 = (y1 - y2)^2 must be a square
+                    disc = 2 * q_val - total * total
+                    if disc < 0 or math.isqrt(disc) ** 2 != disc:
+                        continue
+                var = max(0.0, (q_val - mean_term) / (k2 * denom))
+                cand_err = math.sqrt(var) / scale
+                if abs(cand_err - sd) <= tol_e:
+                    return True
+    return False
+
+
+def _match_summary_columns(
+    sheet: SheetData,
+) -> tuple[list, list, list, list, list]:
+    """Identify ``N``, ``Mean``, ``SD/SEM``, ``Min``, and ``Max`` columns on a sheet."""
+    n_cols = [c for c in sheet.columns if c.header and _N_HEADER_RE.match(c.header)]
+    mean_cols = [c for c in sheet.columns if c.header and _MEAN_HEADER_RE.match(c.header)]
+    err_cols = [c for c in sheet.columns if c.header and _ERR_HEADER_RE.search(c.header)]
+    min_cols = [c for c in sheet.columns if c.header and _MIN_HEADER_RE.match(c.header)]
+    max_cols = [c for c in sheet.columns if c.header and _MAX_HEADER_RE.match(c.header)]
+    return n_cols, mean_cols, err_cols, min_cols, max_cols
+
+
+def _pair_column(target, candidates: list):
+    """Pick the nearest candidate column in the same block (preferring left/closest)."""
+    same = [c for c in candidates if c is not target and c.block == target.block]
+    pool = same if same else [c for c in candidates if c is not target]
+    if not pool:
+        return None
+    return min(pool, key=lambda c: (abs(c.index - target.index), c.index))
+
+
+def check_grimmer_table(sheet: SheetData, n_items: int = 1) -> list[Finding]:
+    """Apply GRIMMER (``SL-STAT-005``) to summary tables with ``N``, ``Mean``, and ``SD``/``SEM``."""
+    n_cols, mean_cols, err_cols, _, _ = _match_summary_columns(sheet)
+    if not n_cols or not mean_cols or not err_cols:
+        return []
+    rule_spec = get_rule("SL-STAT-005")
+    findings: list[Finding] = []
+
+    for ecol in err_cols:
+        mcol = _pair_column(ecol, mean_cols)
+        ncol = _pair_column(ecol, n_cols)
+        if mcol is None or ncol is None or mcol is ncol:
+            continue
+        is_sem = bool(ecol.header and _SEM_HEADER_RE.search(ecol.header))
+        tested: list[int] = []
+        failed: list[int] = []
+        for i in range(min(len(ecol.values), len(mcol.values), len(ncol.values))):
+            mean, err, nval = mcol.values[i], ecol.values[i], ncol.values[i]
+            if not (np.isfinite(mean) and np.isfinite(err) and np.isfinite(nval)):
+                continue
+            if nval < 2 or nval % 1 or err < 0:
+                continue
+            n_int = int(nval)
+            mdec = int(mcol.decimals[i])
+            edec = int(ecol.decimals[i])
+            if not grimmer_applicable(float(err), n_int, mdec, edec, n_items, is_sem=is_sem):
+                continue
+            # Skip rows that already fail GRIM (reported by SL-STAT-001)
+            if not grim_consistent(float(mean), n_int, mdec, n_items):
+                continue
+            tested.append(i)
+            if not grimmer_consistent(
+                float(mean), float(err), n_int, mdec, edec, n_items, is_sem=is_sem
+            ):
+                failed.append(i)
+        if not failed:
+            continue
+        rows = [int(ecol.row_numbers[i]) for i in failed]
+        mostly_failing = len(tested) >= 4 and len(failed) / len(tested) > 0.5
+        kind_lbl = "SEM" if is_sem else "SD"
+        findings.append(
+            Finding(
+                rule_spec.rule_id,
+                rule_spec.title,
+                Severity.INFO if mostly_failing else Severity.WARN,
+                0.3 if mostly_failing else 0.72,
+                ecol.location(failed[0], failed[-1] + 1),
+                f"{len(failed)} of {len(tested)} testable {kind_lbl} value(s) (rows "
+                f"{', '.join(map(str, rows[:10]))}) cannot arise from integer data matching "
+                f"'{mcol.name}' and '{ncol.name}'"
+                + (" - most rows fail, so the data are probably not integer-valued."
+                   if mostly_failing else "."),
+                rule_spec.recommended_action,
+                related=[mcol.location(failed[0], failed[-1] + 1)],
+                details={
+                    "tested": len(tested),
+                    "failed": len(failed),
+                    "error_type": kind_lbl,
+                    "n_items": n_items,
+                    "mean_column": mcol.label,
+                    "n_column": ncol.label,
+                },
+            )
+        )
+    return findings
+
+
+# --------------------------------------------------------------------------- #
+# SL-STAT-006: SPRITE & continuous summary-bounds plausibility
+# --------------------------------------------------------------------------- #
+def _continuous_sse_max(n: int, mean: float, lo: float, hi: float) -> float:
+    """Exact maximum ``sum((x_i - mean)^2)`` for ``n`` reals in ``[lo, hi]`` with mean ``mean``."""
+    span = hi - lo
+    if span <= 0:
+        return 0.0
+    total_above = n * (mean - lo)
+    k = max(0, min(n, int(math.floor(total_above / span))))
+    rem_above = total_above - k * span
+    if k == n:
+        return n * (hi - mean) ** 2
+    n_lo = n - 1 - k
+    x_rem = lo + rem_above
+    return k * (hi - mean) ** 2 + n_lo * (lo - mean) ** 2 + (x_rem - mean) ** 2
+
+
+def _continuous_sse_min_attained(n: int, mean: float, lo: float, hi: float) -> float:
+    """Exact minimum ``sum((x_i - mean)^2)`` for ``n`` reals in ``[lo, hi]`` attaining ``lo`` and ``hi``."""
+    if n < 2 or hi <= lo:
+        return 0.0
+    if n == 2:
+        return 0.5 * (hi - lo) ** 2
+    return (lo - mean) ** 2 + (hi - mean) ** 2 + ((lo + hi - 2.0 * mean) ** 2) / (n - 2)
+
+
+def continuous_bounds_consistent(
+    mean: float,
+    err: float,
+    n: int,
+    lo: float,
+    hi: float,
+    mean_decimals: int,
+    err_decimals: int,
+    lo_decimals: int = 0,
+    hi_decimals: int = 0,
+    *,
+    is_sem: bool = False,
+    attained: bool = True,
+) -> tuple[bool, str | None, tuple[float, float]]:
+    """Verify whether ``(mean, err)`` is mathematically feasible for ANY real data in ``[lo, hi]``.
+
+    Returns ``(ok, reason, (min_possible_err, max_possible_err))``.
+    Holds for both continuous and integer data; checks both sample (``ddof=1``)
+    and population (``ddof=0``) conventions so neither can false-positive.
+    """
+    if n < 2 or err < 0 or not all(math.isfinite(x) for x in (mean, err, lo, hi)):
+        return False, "invalid parameter", (0.0, 0.0)
+    tol_m = 0.5 * 10.0 ** (-max(mean_decimals, 0)) + 1e-9
+    tol_e = 0.5 * 10.0 ** (-max(err_decimals, 0)) + 1e-9
+    tol_lo = (0.5 * 10.0 ** (-max(lo_decimals, 0)) + 1e-9) if attained else 1e-12
+    tol_hi = (0.5 * 10.0 ** (-max(hi_decimals, 0)) + 1e-9) if attained else 1e-12
+
+    lo_wide = lo - tol_lo
+    hi_wide = hi + tol_hi
+    if lo_wide > hi_wide + 1e-9:
+        return False, "Min exceeds Max", (0.0, 0.0)
+
+    if attained:
+        m_min_feas = ((n - 1) * lo_wide + hi_wide) / n
+        m_max_feas = (lo_wide + (n - 1) * hi_wide) / n
+    else:
+        m_min_feas, m_max_feas = lo_wide, hi_wide
+
+    m_lo = max(mean - tol_m, m_min_feas)
+    m_hi = min(mean + tol_m, m_max_feas)
+    if m_lo > m_hi + 1e-9:
+        return False, "Mean outside feasible [Min, Max] range", (0.0, 0.0)
+
+    scale = math.sqrt(n) if is_sem else 1.0
+    # Maximum possible error (use widest [lo_wide, hi_wide] and ddof=1 for upper bound)
+    mid_wide = max(m_lo, min(m_hi, 0.5 * (lo_wide + hi_wide)))
+    sse_max = max(
+        _continuous_sse_max(n, m, lo_wide, hi_wide) for m in (m_lo, m_hi, mid_wide)
+    )
+    max_err = math.sqrt(max(0.0, sse_max / (n - 1))) / scale
+
+    # Minimum possible error (use narrowest [lo_tight, hi_tight] and ddof=0 for lower bound)
+    if attained:
+        lo_tight = lo + tol_lo
+        hi_tight = hi - tol_hi
+        if lo_tight >= hi_tight:
+            min_err = 0.0
+        else:
+            m_lo_t = max(mean - tol_m, ((n - 1) * lo_tight + hi_tight) / n)
+            m_hi_t = min(mean + tol_m, (lo_tight + (n - 1) * hi_tight) / n)
+            if m_lo_t > m_hi_t:
+                min_err = 0.0
+            else:
+                mid_t = max(m_lo_t, min(m_hi_t, 0.5 * (lo_tight + hi_tight)))
+                sse_min = min(
+                    _continuous_sse_min_attained(n, m, lo_tight, hi_tight)
+                    for m in (m_lo_t, m_hi_t, mid_t)
+                )
+                min_err = math.sqrt(max(0.0, sse_min / n)) / scale
+    else:
+        min_err = 0.0
+
+    if err - tol_e > max_err + 1e-9:
+        return False, "SD/SEM exceeds mathematical maximum for [Min, Max]", (min_err, max_err)
+    if err + tol_e < min_err - 1e-9:
+        return False, "SD/SEM is below mathematical minimum for attained [Min, Max]", (min_err, max_err)
+    return True, None, (min_err, max_err)
+
+
+def _exact_int_sprite_dp(
+    n: int, total_shifted: int, r: int, qd_lo: int, qd_hi: int, attained: bool
+) -> bool:
+    """Exact bitmask DP proving whether ``n`` integers in ``[0, r]`` hit sum & sum-of-squares."""
+    if attained:
+        if n < 2:
+            return False
+        rem_n = n - 2
+        rem_sum = total_shifted - r
+        if rem_sum < 0 or rem_sum > rem_n * r:
+            return False
+        dp: dict[int, int] = {r: 1 << (r * r)}
+    else:
+        rem_n = n
+        if total_shifted < 0 or total_shifted > n * r:
+            return False
+        dp = {0: 1}
+
+    sq = [v * v for v in range(r + 1)]
+    for step in range(rem_n):
+        left = rem_n - 1 - step
+        s_min_need = max(0, total_shifted - left * r)
+        s_max_need = min(total_shifted, total_shifted)
+        nxt: dict[int, int] = {}
+        for s, mask in dp.items():
+            for v in range(r + 1):
+                ns = s + v
+                if ns < s_min_need or ns > s_max_need:
+                    continue
+                shifted = mask << sq[v]
+                prev = nxt.get(ns)
+                nxt[ns] = shifted if prev is None else (prev | shifted)
+        dp = nxt
+        if not dp:
+            return False
+
+    final_mask = dp.get(total_shifted, 0)
+    if not final_mask:
+        return False
+    lo_bit = max(0, qd_lo)
+    if lo_bit > qd_hi:
+        return False
+    window = (1 << (qd_hi - lo_bit + 1)) - 1
+    return bool((final_mask >> lo_bit) & window)
+
+
+def sprite_integer_consistent(
+    mean: float,
+    err: float,
+    n: int,
+    lo: int,
+    hi: int,
+    mean_decimals: int,
+    err_decimals: int,
+    *,
+    is_sem: bool = False,
+    attained: bool = False,
+) -> bool:
+    """Exact integer SPRITE check for ``n`` integers in ``[lo, hi]``.
+
+    Verifies GRIM, GRIMMER, exact bounded integer variance limits, and—for
+    moderate scale ranges (``n <= 40`` and ``hi - lo <= 10``)—runs an exact
+    bitmask dynamic program over all integer multisets in ``[lo, hi]^n``
+    (deterministic, zero false positives).
+    """
+    if n < 2 or hi < lo or err < 0:
+        return False
+    if lo == hi:
+        tol_m = 0.5 * 10.0 ** (-max(mean_decimals, 0)) + 1e-9
+        tol_e = 0.5 * 10.0 ** (-max(err_decimals, 0)) + 1e-9
+        return abs(mean - lo) <= tol_m and abs(err) <= tol_e
+
+    sums = _grim_valid_sums(mean, n, mean_decimals, n_items=1)
+    if not sums:
+        return False
+
+    tol_e = 0.5 * 10.0 ** (-max(err_decimals, 0)) + 1e-9
+    scale = math.sqrt(n) if is_sem else 1.0
+    lo_sd = max(0.0, (err - tol_e) * scale)
+    hi_sd = (err + tol_e) * scale
+    r = hi - lo
+
+    for total in sums:
+        s_d = total - n * lo
+        min_sd_sum = r if attained else 0
+        max_sd_sum = (n - 1) * r if attained else n * r
+        if s_d < min_sd_sum or s_d > max_sd_sum:
+            continue
+
+        # Exact min/max shifted sum of squares for n integers in [0, r] summing to s_d
+        if attained:
+            if n == 2:
+                qd_min_poss = qd_max_poss = r * r
+            else:
+                q_rem, rem_rem = divmod(s_d - r, n - 2)
+                qd_min_poss = r * r + (n - 2 - rem_rem) * q_rem * q_rem + rem_rem * (q_rem + 1) ** 2
+                k_hi = (s_d - r) // r
+                rem_hi = (s_d - r) - k_hi * r
+                qd_max_poss = (k_hi + 1) * r * r + rem_hi * rem_hi
+        else:
+            q_all, rem_all = divmod(s_d, n)
+            qd_min_poss = (n - rem_all) * q_all * q_all + rem_all * (q_all + 1) ** 2
+            k_hi = s_d // r
+            rem_hi = s_d - k_hi * r
+            qd_max_poss = k_hi * r * r + rem_hi * rem_hi
+
+        parity = s_d & 1
+        mean_term = (s_d * s_d) / n
+        for denom in (n - 1, n):
+            qd_lo = max(qd_min_poss, math.ceil(denom * lo_sd * lo_sd + mean_term - 1e-9))
+            qd_hi = min(qd_max_poss, math.floor(denom * hi_sd * hi_sd + mean_term + 1e-9))
+            if qd_lo > qd_hi:
+                continue
+            q_start = qd_lo + ((qd_lo & 1) ^ parity)
+            if q_start > qd_hi:
+                continue
+            if n <= 40 and r <= 10:
+                if _exact_int_sprite_dp(n, s_d, r, q_start, qd_hi, attained):
+                    return True
+            else:
+                # For large N or wide ranges, bounded integer variance + parity check is exact necessary
+                q_target = denom * (err * scale) ** 2 + mean_term
+                q_mid = max(q_start, min(qd_hi, int(round(q_target))))
+                cands = (
+                    [q for q in (q_mid - 1, q_mid + 1) if q_start <= q <= qd_hi]
+                    if (q_mid & 1) != parity
+                    else [q for q in (q_mid - 2, q_mid, q_mid + 2) if q_start <= q <= qd_hi]
+                ) or [q_start]
+                for q_val in cands:
+                    cand_err = math.sqrt(max(0.0, (q_val - mean_term) / denom)) / scale
+                    if abs(cand_err - err) <= tol_e:
+                        return True
+    return False
+
+
+def check_sprite_table(
+    sheet: SheetData,
+    scale_min: int | None = None,
+    scale_max: int | None = None,
+) -> list[Finding]:
+    """Check summary tables for continuous ``[Min, Max]`` bounds & integer SPRITE (``SL-STAT-006``)."""
+    n_cols, mean_cols, err_cols, min_cols, max_cols = _match_summary_columns(sheet)
+    if not n_cols or not mean_cols or not err_cols:
+        return []
+    has_user_scale = scale_min is not None and scale_max is not None and scale_min < scale_max
+    if not has_user_scale and not (min_cols and max_cols):
+        return []
+
+    rule_spec = get_rule("SL-STAT-006")
+    findings: list[Finding] = []
+
+    for ecol in err_cols:
+        mcol = _pair_column(ecol, mean_cols)
+        ncol = _pair_column(ecol, n_cols)
+        if mcol is None or ncol is None or mcol is ncol:
+            continue
+        locol = _pair_column(ecol, min_cols) if min_cols else None
+        hicol = _pair_column(ecol, max_cols) if max_cols else None
+        use_table_bounds = locol is not None and hicol is not None and locol is not hicol
+        if not use_table_bounds and not has_user_scale:
+            continue
+
+        is_sem = bool(ecol.header and _SEM_HEADER_RE.search(ecol.header))
+        kind_lbl = "SEM" if is_sem else "SD"
+
+        cont_failed: list[tuple[int, str, tuple[float, float]]] = []
+        sprite_tested: list[int] = []
+        sprite_failed: list[int] = []
+
+        n_rows = min(len(ecol.values), len(mcol.values), len(ncol.values))
+        if use_table_bounds:
+            n_rows = min(n_rows, len(locol.values), len(hicol.values))
+
+        for i in range(n_rows):
+            mean, err, nval = mcol.values[i], ecol.values[i], ncol.values[i]
+            if not (np.isfinite(mean) and np.isfinite(err) and np.isfinite(nval)):
+                continue
+            if nval < 2 or nval % 1 or err < 0:
+                continue
+            n_int = int(nval)
+            mdec = int(mcol.decimals[i])
+            edec = int(ecol.decimals[i])
+
+            # 1. Universal continuous [Min, Max] bounds check (zero-FP even on continuous data)
+            if use_table_bounds:
+                lo_v, hi_v = locol.values[i], hicol.values[i]
+                if np.isfinite(lo_v) and np.isfinite(hi_v):
+                    lodec, hidec = int(locol.decimals[i]), int(hicol.decimals[i])
+                    ok_c, reason, rng_err = continuous_bounds_consistent(
+                        float(mean), float(err), n_int, float(lo_v), float(hi_v),
+                        mdec, edec, lodec, hidec, is_sem=is_sem, attained=True,
+                    )
+                    if not ok_c:
+                        cont_failed.append((i, reason or "out of mathematical bounds", rng_err))
+                        continue
+
+            # 2. Integer SPRITE check when explicit scale bounds are provided by user
+            if has_user_scale:
+                assert scale_min is not None and scale_max is not None
+                lo_i, hi_i = int(scale_min), int(scale_max)
+                attained = False
+                if use_table_bounds:
+                    lo_v, hi_v = locol.values[i], hicol.values[i]
+                    if (
+                        np.isfinite(lo_v) and np.isfinite(hi_v)
+                        and lo_v % 1 == 0 and hi_v % 1 == 0
+                        and int(lo_v) >= lo_i and int(hi_v) <= hi_i
+                    ):
+                        lo_i, hi_i, attained = int(lo_v), int(hi_v), True
+                if not grim_consistent(float(mean), n_int, mdec, n_items=1):
+                    continue
+                sprite_tested.append(i)
+                if not sprite_integer_consistent(
+                    float(mean), float(err), n_int, lo_i, hi_i, mdec, edec,
+                    is_sem=is_sem, attained=attained,
+                ):
+                    sprite_failed.append(i)
+
+        if cont_failed:
+            idxs = [x[0] for x in cont_failed]
+            rows = [int(ecol.row_numbers[i]) for i in idxs]
+            reasons = sorted({x[1] for x in cont_failed})
+            first_rng = cont_failed[0][2]
+            findings.append(
+                Finding(
+                    rule_spec.rule_id,
+                    "Impossible summary statistics for reported [Min, Max]",
+                    Severity.HIGH,
+                    0.96,
+                    ecol.location(idxs[0], idxs[-1] + 1),
+                    f"{len(cont_failed)} row(s) (rows {', '.join(map(str, rows[:10]))}) have "
+                    f"mathematically impossible ({mcol.name}, {ecol.name}) values for the "
+                    f"reported N and [{locol.name}, {hicol.name}] range ({'; '.join(reasons)}).",
+                    rule_spec.recommended_action,
+                    related=[mcol.location(idxs[0], idxs[-1] + 1)],
+                    details={
+                        "kind": "SUMMARY-BOUNDS-IMPOSSIBLE",
+                        "failed": len(cont_failed),
+                        "rows": rows[:10],
+                        "error_type": kind_lbl,
+                        "reasons": reasons,
+                    },
+                    evidence={
+                        "first_feasible_err_range": [round(first_rng[0], 6), round(first_rng[1], 6)],
+                    },
+                )
+            )
+
+        if sprite_failed:
+            rows = [int(ecol.row_numbers[i]) for i in sprite_failed]
+            mostly_failing = len(sprite_tested) >= 4 and len(sprite_failed) / len(sprite_tested) > 0.5
+            findings.append(
+                Finding(
+                    rule_spec.rule_id,
+                    "SPRITE-inconsistent integer summary statistics",
+                    Severity.INFO if mostly_failing else Severity.HIGH,
+                    0.35 if mostly_failing else 0.92,
+                    ecol.location(sprite_failed[0], sprite_failed[-1] + 1),
+                    f"{len(sprite_failed)} of {len(sprite_tested)} row(s) (rows "
+                    f"{', '.join(map(str, rows[:10]))}) have no valid integer distribution on "
+                    f"[{scale_min}, {scale_max}] matching ({mcol.name}, {ecol.name}, {ncol.name})"
+                    + (" - most rows fail, so verify the scale bounds or whether data are integers."
+                       if mostly_failing else "."),
+                    rule_spec.recommended_action,
+                    related=[mcol.location(sprite_failed[0], sprite_failed[-1] + 1)],
+                    details={
+                        "kind": "SPRITE-IMPOSSIBLE",
+                        "tested": len(sprite_tested),
+                        "failed": len(sprite_failed),
+                        "scale_min": scale_min,
+                        "scale_max": scale_max,
+                        "error_type": kind_lbl,
+                    },
+                )
+            )
     return findings

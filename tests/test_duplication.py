@@ -184,3 +184,21 @@ def test_adaptive_subsequence_filtering_on_long_discrete_columns() -> None:
     sh4 = _sheet("long2.xlsx", "T2", ["FluorescenceB"], [d.tolist()])
     findings = detect_duplication([sh3, sh4], min_run=8)
     assert any(f.rule_id == "SL-DUP-001" and f.severity is Severity.HIGH for f in findings)
+
+
+def test_whole_sheet_dup_suppresses_redundant_col_dups_and_near_uses_reps() -> None:
+    rng = np.random.default_rng(99999)
+    raw = rng.normal(50.0, 10.0, 20)
+    a = np.round(raw, 6).tolist()
+    b = np.round(raw, 2).tolist()  # near-duplicate of a (4 sig figs)
+    # Two identical sheets -> DUP-SHEET should suppress redundant cross-sheet DUP-COLUMN
+    sh1 = _sheet("wb.xlsx", "S1", ["A", "B"], [a, b])
+    sh2 = _sheet("wb.xlsx", "S2", ["A", "B"], [a, b])
+    findings = detect_duplication([sh1, sh2], min_run=8, near_sig_digits=4)
+    kinds = [f.details.get("kind") for f in findings if f.rule_id == "SL-DUP-001"]
+    assert "DUP-SHEET" in kinds
+    assert "DUP-COLUMN" not in kinds
+    near = [f for f in findings if f.details.get("kind") == "DUP-NEAR"]
+    # Near-duplicate compares only 1 representative per exact cluster (2 sequences, not 4)
+    assert len(near) == 1
+    assert near[0].details["cluster_size"] == 2

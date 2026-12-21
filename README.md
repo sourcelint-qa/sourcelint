@@ -57,10 +57,13 @@ sourcelint scan ./Source_Data --out report.md --fail-on high
 | `--html PATH` | — | Also write a self-contained static HTML report (no external assets). |
 | `--json PATH` | — | Also write machine-readable JSON output. |
 | `--show-values` | off | Include raw values in report evidence (redacted by default). |
-| `--seeds LIST` | `0,1,2,42,123,1234,2024,2025,2026` | Comma-separated PRNG seeds to test. |
+| `--seeds LIST` | `0,1,2,3,4,5,7,10,42,43,44,45,100,123,666,999,1000,1001,1234,12345,2020–2026` | Comma-separated PRNG seeds to test. |
+| `--date-seeds RANGE` | *(off)* | Optional `YYYYMMDD` calendar date-seed range (e.g. `2024-2026` or `20250901-20250930`). |
 | `--min-dup-run N` | `8` | Minimum consecutive values for duplicate block detection. |
 | `--min-prng-length N` | `6` | Minimum run length for PRNG sequence matching. |
-| `--grim-items N` | `1` | Items per subject for GRIM on multi-item integer scales. |
+| `--grim-items N` | `1` | Items per subject for GRIM/GRIMMER on multi-item integer scales. |
+| `--scale-min N` / `--scale-max N` | *(off)* | Integer scale bounds (e.g. `1` and `5`) for exact SPRITE plausibility checks. |
+| `--preset JOURNAL` | *(off)* | Journal Source Data checklist preset: `nature`, `science`, `cell`, or `elife`. |
 | `--fail-on LEVEL` | `never` | Exit with code `1` if findings reach `high`, `warn`, or `info`. |
 
 ---
@@ -71,16 +74,21 @@ See [docs/rules.md](docs/rules.md) for full trigger logic and benign false-posit
 
 | Rule ID | Severity | Module | What it detects |
 |---|---|---|---|
-| `SL-PRNG-001` | `HIGH` | `detectors/prng.py` | Numeric runs reproducing common seeded PRNG streams (`np.random.default_rng`, legacy `np.random.seed`, Python `random.seed`; normal & uniform) exactly or under `a * x + b` (`|r| >= 0.9999`, length >= 6). |
+| `SL-PRNG-001` | `HIGH` / `WARN` | `detectors/prng.py` | Numeric runs (columns & rows) reproducing seeded PRNG streams across NumPy (`default_rng`, `RandomState`), Python (`random`), MATLAB (`rng` `rand`/`randn`), R (`set.seed` `rnorm`/`runif`), and Java (`java.util.Random`) via an ordinal-pattern index (exact, affine `a*x+b`, rescaled groups, clipped gaps). |
 | `SL-PRNG-002` | `WARN` / `INFO` | `detectors/prng.py` | Placeholder tokens (`TODO`, `TBD`, `dummy`, `fake`, `placeholder`), formula errors (`#DIV/0!`, `#REF!`), constant columns, arithmetic progressions, repeating blocks, and `-999` sentinels. |
+| `SL-PRNG-003` | `HIGH` | `detectors/prng.py` | **Seeded PRNG Additive Noise:** smooth curves or linear trends with seeded PRNG noise (`diff(y, 2)` ordinal index) and correlated column/row pairs whose regression residual or ratio reproduces a seeded PRNG stream. |
 | `SL-DUP-001` | `HIGH` / `WARN` | `detectors/duplication.py` | Exact or re-rounded near-identical numeric columns, subsequences, and whole sheets across sheets/files (64-bit rolling hashes). |
 | `SL-DUP-002` | `HIGH` / `WARN` | `detectors/duplication.py` | **Shift/Scale Duplication (Copy-Shift):** distinct columns/subsequences (length >= 6) related by `y = x + b` or `y = a * x + b` (`|r| >= 0.9999`). |
 | `SL-STAT-001` | `WARN` / `INFO` | `detectors/stats.py` | GRIM inconsistency for integer-scale means when `Mean` and `N` columns are present. |
 | `SL-STAT-002` | `HIGH` / `WARN` | `detectors/stats.py` | Summary rows (`Mean`, `SD`, `SEM`, `Median`, `N`, `Sum`, `Min`, `Max`) that disagree with raw values above them. |
 | `SL-STAT-003` | `WARN` | `detectors/stats.py` | **Repeated Summary/Error Values:** identical multi-decimal SD/SEM values or repeated `(Mean, SD/SEM)` tuples across independent groups. |
 | `SL-STAT-004` | `INFO` | `detectors/stats.py` | Low-severity informational note for extreme terminal-digit chi-square distributions (`N >= 50`). |
+| `SL-STAT-005` | `WARN` / `INFO` | `detectors/stats.py` | **GRIMMER:** SD/SEM granularity & parity consistency check for integer-scale summary tables. |
+| `SL-STAT-006` | `HIGH` / `INFO` | `detectors/stats.py` | **SPRITE & Summary Bounds:** continuous `[Min, Max]` variance-bounds impossibility and exact integer SPRITE feasibility checks. |
 | `SL-EXCEL-001` | `HIGH` | `detectors/excel.py` | **Mixed Formula & Hardcoded Values:** `.xlsx`/`.xlsm` columns or rows where most numeric cells use formulas but one or more cells are hardcoded. |
-| `SL-EXCEL-002` | `WARN` / `INFO` | `detectors/excel.py` | **Hidden Numeric Data:** hidden worksheets, rows, or columns in `.xlsx`/`.xlsm` workbooks containing numeric data. |
+| `SL-EXCEL-002` | `WARN` / `INFO` | `detectors/excel.py` | **Hidden Numeric Data:** hidden worksheets, rows, or columns in `.xlsx`/`.xlsm` workbooks containing numeric data (elevated to `HIGH` under `--preset`). |
+| `SL-PRESET-001` | `WARN` / `INFO` | `presets.py` | **Journal Tab & Header Readiness** (`--preset`): flags default tab names (`Sheet1`) and unlabeled numeric columns. |
+| `SL-PRESET-002` | `WARN` | `presets.py` | **Summary-Only Table Check** (`--preset`): flags `Mean` + `SD`/`SEM` sheets lacking underlying individual data points. |
 
 ---
 
@@ -96,13 +104,16 @@ SourceLint/
 │   ├── __main__.py
 │   ├── cli.py                    # `sourcelint` CLI entry point
 │   ├── models.py                 # Severity, Location, Finding
-│   ├── io_utils.py               # .xlsx/.xlsm/.xls/.csv/.tsv parser
+│   ├── generators.py             # Bit-exact MATLAB, R & Java PRNG ports
+│   ├── io_utils.py               # .xlsx/.xlsm/.xls/.csv/.tsv parser (multi-panel & streaming)
 │   ├── scanner.py                # Scan orchestration & fault isolation
-│   ├── report.py                 # Standalone Markdown, HTML, JSON reports
+│   ├── report.py                 # Standalone Markdown, HTML, JSON, PDF reports
 │   └── detectors/
 │       ├── __init__.py
-│       ├── prng.py               # Placeholders, trivial patterns & PRNG matching
+│       ├── prng.py               # Placeholders, trivial patterns, PRNG & noise matching
+│       ├── prng_index.py         # Ordinal-pattern (Lehmer) & diff2 PRNG search index
 │       ├── duplication.py        # Rolling-hash cross-sheet / cross-file duplicates
+│       ├── excel.py              # Formula/hardcoded mix & hidden data checks
 │       └── stats.py              # Summary row verification, GRIM & terminal digits
 └── tests/
     ├── generate_fixtures.py      # Synthetic fixtures with planted anomalies
@@ -117,18 +128,18 @@ SourceLint/
 
 ## Performance Benchmark & Roadmap
 
-### Performance (v0.2.0)
+### Performance (v0.3.0)
 
-- **Typical manuscript Source Data package** (5–20 sheets, 20–100 numeric columns): **< 1 second** on a standard laptop CPU.
-- **PRNG scanning** uses precomputed cumulative sums and vectorized `np.correlate` over 63 reference streams (9 default seeds x 7 generator/distribution families x 2,000 draws).
-- **Duplication scanning** uses vectorized 64-bit polynomial rolling hashes over sliding windows (`O(total cells)` + matches) plus first-difference shift hashing.
+- **Typical manuscript Source Data package** (5–20 sheets, 20–100 numeric columns): **1–3 seconds** on a standard laptop CPU (streaming `read_only=True` `.xlsx` parsing with automatic blank-tail trimming and 50,000-row sheet cap).
+- **PRNG scanning** uses an O(1) bucketed ordinal-pattern (Lehmer-code) index across 12 NumPy/Python/MATLAB/R/Java generator families × 10,000 draws per seed, plus a second-difference (`diff2`) index for additive PRNG noise (`SL-PRNG-003`).
+- **Duplication scanning** uses vectorized 64-bit polynomial rolling hashes over sliding windows (`O(total cells)` + matches) plus first-difference shift hashing and multi-panel block/reference awareness.
 
 ### Roadmap
 
 - [x] **v0.2:** Standardized `SL-*` rule registry, copy-shift duplication (`SL-DUP-002`), repeated SD/SEM error detection (`SL-STAT-003`), and Excel formula/hidden-data auditing (`SL-EXCEL-001`, `SL-EXCEL-002`).
-- [ ] **v0.3:** R (`set.seed` Mersenne-Twister / `rnorm` / `runif`) and MATLAB (`rng`) PRNG stream libraries.
-- [ ] **v0.4:** GRIMMER (SD granularity test) and SPRITE plausibility checks for summary-only tables.
-- [ ] **v0.5:** Journal-specific Source Data checklist presets (*Nature* Portfolio, *Science*, *Cell Press*, *eLife*).
+- [x] **v0.3:** Bit-exact MATLAB (`rng`), R (`set.seed` `rnorm`/`runif`), and Java (`java.util.Random`) PRNG libraries, O(1) ordinal-pattern index (column + row scanning), multi-panel workbook parsing, and additive PRNG noise detection (`SL-PRNG-003`).
+- [x] **v0.4:** GRIMMER (`SL-STAT-005`) SD/SEM granularity & parity checks, continuous `[Min, Max]` bounds + exact integer SPRITE (`SL-STAT-006`) checks, and opt-in `--date-seeds` calendar-seed PRNG scanning.
+- [x] **v0.5:** Journal-specific Source Data checklist presets (`--preset nature|science|cell|elife`), structured PASS/REVIEW/FAIL submission checklists across all report formats & browser scanner, and `SL-PRESET-001` / `SL-PRESET-002` readiness checks.
 
 ---
 

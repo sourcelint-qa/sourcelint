@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Sequence
 
 from . import __version__
-from .detectors.prng import DEFAULT_SEEDS
+from .detectors.prng import DEFAULT_SEEDS, expand_date_seeds
 from .models import Severity
+from .presets import PRESET_CHOICES
 from .report import DISCLAIMER, write_report
 from .scanner import ScanConfig, scan
 
@@ -22,6 +23,13 @@ def _seed_list(text: str) -> tuple[int, ...]:
     if not seeds or any(s < 0 for s in seeds):
         raise argparse.ArgumentTypeError("seeds must be non-negative integers")
     return seeds
+
+
+def _date_seed_spec(text: str) -> tuple[int, ...]:
+    try:
+        return expand_date_seeds(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,12 +54,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--seeds", type=_seed_list, default=DEFAULT_SEEDS,
                    help="comma-separated PRNG seeds to test "
                    f"(default: {','.join(map(str, DEFAULT_SEEDS))})")
+    s.add_argument("--date-seeds", type=_date_seed_spec, default=(),
+                   metavar="RANGE",
+                   help="also test YYYYMMDD calendar date seeds, e.g. '2024-2026' or '20250901-20250930'")
     s.add_argument("--min-dup-run", type=int, default=8,
                    help="minimum length of duplicated runs (default: 8)")
     s.add_argument("--min-prng-length", type=int, default=6,
                    help="minimum run length for PRNG matching (default: 6)")
     s.add_argument("--grim-items", type=int, default=1,
-                   help="items per subject for GRIM on multi-item scales (default: 1)")
+                   help="items per subject for GRIM/GRIMMER on multi-item scales (default: 1)")
+    s.add_argument("--scale-min", type=int, default=None,
+                   help="integer scale lower bound for SPRITE plausibility checks (e.g. 1)")
+    s.add_argument("--scale-max", type=int, default=None,
+                   help="integer scale upper bound for SPRITE plausibility checks (e.g. 5 or 7)")
+    s.add_argument("--preset", choices=list(PRESET_CHOICES), default=None,
+                   help="journal-specific Source Data checklist preset "
+                   f"({', '.join(PRESET_CHOICES)})")
     s.add_argument("--fail-on", choices=["high", "warn", "medium", "low", "info", "never"],
                    default="never",
                    help="exit with code 1 if any finding is at or above this severity")
@@ -68,8 +86,22 @@ def _run_scan(args: argparse.Namespace) -> int:
         print("error: --min-dup-run/--min-prng-length must be >= 4, --grim-items >= 1",
               file=sys.stderr)
         return 2
-    cfg = ScanConfig(seeds=args.seeds, min_dup_run=args.min_dup_run,
-                     prng_min_length=args.min_prng_length, grim_items=args.grim_items)
+    if (args.scale_min is None) != (args.scale_max is None):
+        print("error: --scale-min and --scale-max must be provided together", file=sys.stderr)
+        return 2
+    if args.scale_min is not None and args.scale_max is not None and args.scale_min >= args.scale_max:
+        print("error: --scale-min must be less than --scale-max", file=sys.stderr)
+        return 2
+    cfg = ScanConfig(
+        seeds=args.seeds,
+        date_seeds=args.date_seeds,
+        min_dup_run=args.min_dup_run,
+        prng_min_length=args.min_prng_length,
+        grim_items=args.grim_items,
+        scale_min=args.scale_min,
+        scale_max=args.scale_max,
+        preset=args.preset,
+    )
     result = scan(args.path, cfg)
     footer = not args.no_footer
     written = [write_report(result, args.out, show_values=args.show_values, include_footer=footer)]

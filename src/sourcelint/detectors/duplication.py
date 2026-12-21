@@ -23,6 +23,7 @@ Anti-false-positive guards (v0.3):
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Hashable, TypeVar
@@ -37,7 +38,7 @@ from .prng import (
     column_is_trivial,
     find_period,
     is_arithmetic_sequence,
-    is_axis_or_metadata_header,
+    is_axis_column,
     rounding_tolerance,
 )
 
@@ -45,6 +46,123 @@ _MAX_GROUP = 50  # cap on identical-window group size (avoids quadratic blow-up)
 _MAX_PAIRWISE_COLS = 250
 _LONG_COL_THRESHOLD = 1000
 _LONG_COL_MIN_RUN = 20
+
+#: Header/context markers explicitly declaring a column as a re-plotted reference series.
+#: Generic group names such as "Control" are deliberately NOT included: copying a
+#: control group between figures without disclosure is exactly what should be flagged.
+_REFERENCE_RE = re.compile(
+    r"(?<![a-z])(ref|refs|reference|re-?plotted|re-?used|same as|from fig(?:ure)?\.?)"
+    r"(?![a-z])",
+    re.IGNORECASE,
+)
+
+
+def _reference_labels(cols: list[ColumnData]) -> list[str]:
+    """Labels of member columns whose header/context names a reference or control."""
+    out: list[str] = []
+    for c in cols:
+        text = " ".join(p for p in (c.context, c.header) if p)
+        if text and _REFERENCE_RE.search(text) and c.label not in out:
+            out.append(c.label)
+    return out
+
+
+def _apply_reference_downgrade(
+    cols: list[ColumnData], severity: Severity, confidence: float, msg: str, details: dict
+) -> tuple[Severity, float, str]:
+    """Downgrade exact copies that are explicitly labelled as a re-plotted reference.
+
+    Re-plotting the same reference series in several panels (headers such as
+    ``Ref. N/P=6``) is common and legitimate when disclosed, so it is reported
+    as ``WARN`` instead of ``HIGH``.
+    """
+    refs = _reference_labels(cols)
+    if not refs:
+        return severity, confidence, msg
+    details["reference_labelled"] = True
+    shown = ", ".join(refs[:2]) + (" ..." if len(refs) > 2 else "")
+    msg += (
+        f" Copy labelled as a reference ({shown}): consistent with an intentionally "
+        "re-plotted reference series; confirm the figure legend discloses the reuse."
+    )
+    if severity == Severity.HIGH:
+        severity = Severity.WARN
+    return severity, min(confidence, 0.7), msg
+
+
+_PROCESSING_RE = re.compile(
+    r"(?<![a-z])(before|after|pre|post|raw|corrected|uncorrected|compensated|"
+    r"uncompensated|compensation|correction|normali[sz]ed|unnormali[sz]ed)(?![a-z])",
+    re.IGNORECASE,
+)
+
+
+def _apply_processing_downgrade(
+    cols: list[ColumnData], severity: Severity, confidence: float, msg: str, details: dict
+) -> tuple[Severity, float, str]:
+    """Downgrade identical columns that differ only by a before/after processing label.
+
+    E.g. ``S2h > Before compensation > YOYO`` vs ``S2h > After compensation > YOYO``:
+    a channel left unchanged by a correction step is expected to be identical.
+    """
+    headers = {(c.header or "").strip().lower() for c in cols}
+    contexts = [c.context or "" for c in cols]
+    if len(headers) != 1 or len(set(contexts)) < 2:
+        return severity, confidence, msg
+    if not all(_PROCESSING_RE.search(ctx) for ctx in contexts):
+        return severity, confidence, msg
+    stripped = {re.sub(r"\s+", " ", _PROCESSING_RE.sub("", ctx)).strip(" ›").lower()
+                for ctx in contexts}
+    if len(stripped) != 1:
+        return severity, confidence, msg
+    details["processing_step_pair"] = True
+    msg += (
+        " The copies differ only by a before/after processing label: expected if this "
+        "channel is unaffected by the processing step; confirm that is the case."
+    )
+    if severity == Severity.HIGH:
+        severity = Severity.WARN
+    return severity, min(confidence, 0.6), msg
+
+
+def _near_full_columns(
+    columns: list[ColumnData],
+    skip: set[int],
+    min_run: int,
+    sig_digits: int,
+    max_group: int = 400,
+) -> list[tuple[int, int]]:
+    """Pairs of equal-length columns whose values agree within rounding tolerance.
+
+    Complements the hash-based near-duplicate pass, which quantises values to
+    ``sig_digits`` and therefore splits runs wherever a value sits on a rounding
+    boundary (e.g. ``301.55`` vs ``301.549992``). Here every aligned pair must
+    agree within half a unit of the ``sig_digits``-th significant digit.
+    """
+    rtol = 0.5 * 10.0 ** (1 - sig_digits)
+    by_len: dict[int, list[int]] = defaultdict(list)
+    for i, c in enumerate(columns):
+        if i not in skip and c.n_numeric >= min_run:
+            by_len[c.n_numeric].append(i)
+    pairs: list[tuple[int, int]] = []
+    for idxs in by_len.values():
+        if len(idxs) < 2 or len(idxs) > max_group:
+            continue
+        vecs = [columns[i].numeric_values() for i in idxs]
+        for x in range(len(idxs)):
+            a = vecs[x]
+            for y in range(x + 1, len(idxs)):
+                b = vecs[y]
+                if np.array_equal(a, b):
+                    continue
+                scale = np.maximum(np.abs(a), np.abs(b))
+                if not np.all(np.abs(a - b) <= rtol * scale + 1e-12):
+                    continue
+                informative = scale > 0
+                if informative.sum() < min_run or len(np.unique(a[informative])) < min(5, min_run):
+                    continue
+                pairs.append((idxs[x], idxs[y]))
+    return pairs
 
 _T = TypeVar("_T", bound=Hashable)
 
@@ -288,10 +406,6 @@ def _evaluate_shift_scale(
     yb = cb.values[sb : sb + length]
     if not (np.all(np.isfinite(xa)) and np.all(np.isfinite(yb))):
         return None
-    if len(np.unique(xa)) < 5 or len(np.unique(yb)) < 5:
-        return None
-    if is_arithmetic_sequence(xa) or is_arithmetic_sequence(yb):
-        return None
 
     dec_a = int(ca.decimals[sa : sa + length].max(initial=0))
     dec_b = int(cb.decimals[sb : sb + length].max(initial=0))
@@ -305,18 +419,29 @@ def _evaluate_shift_scale(
     b_med = float(np.median(diff))
     shift_tol = max(tol, 1e-6 * max(float(np.ptp(xa)), 1.0))
     if abs(b_med) > tol and float(np.max(np.abs(diff - b_med))) <= shift_tol:
+        if len(np.unique(xa)) < 5 or len(np.unique(yb)) < 5:
+            return None
+        if is_arithmetic_sequence(xa) or is_arithmetic_sequence(yb):
+            return None
         return "shift", 1.0, b_med, 1.0
 
     # 2. Linear transform: y = a * x + b
     xc = xa - xa.mean()
     yc = yb - yb.mean()
-    denom = float(np.sqrt(np.dot(xc, xc) * np.dot(yc, yc)))
-    if denom <= 0:
+    sxx = float(np.dot(xc, xc))
+    syy = float(np.dot(yc, yc))
+    if sxx <= 0 or syy <= 0:
         return None
-    r = float(np.dot(xc, yc) / denom)
+    sxy = float(np.dot(xc, yc))
+    r = sxy / float(np.sqrt(sxx * syy))
     if abs(r) < corr_threshold:
         return None
-    a, b = (float(c) for c in np.polyfit(xa, yb, 1))
+    if len(np.unique(xa)) < 5 or len(np.unique(yb)) < 5:
+        return None
+    if is_arithmetic_sequence(xa) or is_arithmetic_sequence(yb):
+        return None
+    a = sxy / sxx
+    b = float(yb.mean() - a * xa.mean())
     if abs(a) < 1e-9:
         return None
     if abs(a - 1.0) <= 1e-4 and abs(b) <= tol:
@@ -364,12 +489,17 @@ def _detect_shift_scale(
     # Pass 1: Fast O(N) rolling hash on first differences -> constant shifts at any row offset
     if min_shift_run >= 5:
         diffs = [np.diff(c.values) if len(c.values) >= 2 else np.empty(0) for c in columns]
-        for run in _find_runs_in_arrays(diffs, min_run=min_shift_run - 1, sig_digits=4):
+        diff_runs = _find_runs_in_arrays(diffs, min_run=min_shift_run - 1, sig_digits=4)
+        # Check longest runs first and cap evaluations per column pair to avoid blow-up on quantized curves.
+        diff_runs.sort(key=lambda r: r.length, reverse=True)
+        pair_tries: dict[tuple[int, int], int] = defaultdict(int)
+        for run in diff_runs:
             if run.col_a == run.col_b:
                 continue
             pair = (min(run.col_a, run.col_b), max(run.col_a, run.col_b))
-            if pair in seen_pairs:
+            if pair in seen_pairs or pair_tries[pair] >= 3:
                 continue
+            pair_tries[pair] += 1
             length = run.length + 1
             res = _evaluate_shift_scale(
                 columns[run.col_a], run.start_a, columns[run.col_b], run.start_b,
@@ -388,21 +518,42 @@ def _detect_shift_scale(
     if len(eligible) > _MAX_PAIRWISE_COLS:
         eligible = eligible[:_MAX_PAIRWISE_COLS]
 
-    for idx_a in range(len(eligible)):
-        ia, runs_a = eligible[idx_a]
-        if not runs_a:
+    # Pre-filter with a fast vectorised correlation on the leading 6-value prefix when informative.
+    n_el = len(eligible)
+    pref_k = min(min_shift_run, 6)
+    pref_mat = np.zeros((n_el, pref_k), dtype=np.float64)
+    pref_valid = np.zeros(n_el, dtype=bool)
+    first_runs: list[tuple[int, int]] = []
+    for idx, (col_i, runs_i) in enumerate(eligible):
+        if not runs_i:
+            first_runs.append((0, 0))
             continue
-        sa0, ea0 = runs_a[0]
-        la = ea0 - sa0
-        for idx_b in range(idx_a + 1, len(eligible)):
-            ib, runs_b = eligible[idx_b]
-            if not runs_b or (ia, ib) in seen_pairs:
+        s0, e0 = runs_i[0]
+        first_runs.append((s0, e0 - s0))
+        if e0 - s0 >= pref_k:
+            seg = columns[col_i].values[s0 : s0 + pref_k]
+            full_ptp = float(np.ptp(columns[col_i].values[s0:e0]))
+            sc = seg - seg.mean()
+            sn = float(np.sqrt(np.dot(sc, sc)))
+            if sn > 0 and float(np.ptp(seg)) >= 0.05 * full_ptp:
+                pref_mat[idx] = sc / sn
+                pref_valid[idx] = True
+    pref_corr = np.abs(pref_mat @ pref_mat.T) if n_el > 1 else np.empty((0, 0))
+
+    for idx_a in range(n_el):
+        ia, _ = eligible[idx_a]
+        sa0, la = first_runs[idx_a]
+        if la < min_shift_run:
+            continue
+        va = pref_valid[idx_a]
+        for idx_b in range(idx_a + 1, n_el):
+            ib, _ = eligible[idx_b]
+            sb0, lb = first_runs[idx_b]
+            if lb < min_shift_run or (ia, ib) in seen_pairs:
                 continue
-            sb0, eb0 = runs_b[0]
-            lb = eb0 - sb0
+            if va and pref_valid[idx_b] and pref_corr[idx_a, idx_b] < 0.90:
+                continue
             L = min(la, lb)
-            if L < min_shift_run:
-                continue
             res = _evaluate_shift_scale(columns[ia], sa0, columns[ib], sb0, L, corr_threshold)
             if res is not None:
                 kind, a, b, abs_r = res
@@ -438,8 +589,6 @@ def _detect_shift_scale(
                     f"(Pearson |r| = {abs_r:.7f}, {scope})."
                 )
         else:
-            shown = ", ".join(loc.describe() for loc in locs[:5])
-            extra = f" (+{len(locs) - 5} more)" if len(locs) > 5 else ""
             title = (
                 "Cluster of copy-shifted columns (y = x + b)"
                 if kind == "shift"
@@ -448,7 +597,7 @@ def _detect_shift_scale(
             msg = (
                 f"Cluster of {len(members)} columns related by "
                 + ("constant offset" if kind == "shift" else f"linear transform (|r| >= {corr_threshold})")
-                + f" ({length} values, {scope}): {shown}{extra}."
+                + f" ({length} values, {scope})."
             )
         findings.append(
             Finding(
@@ -504,12 +653,9 @@ def _detect_shift_scale(
                 f"(Pearson |r| = {abs_r:.7f}, {scope})."
             )
         else:
-            shown = ", ".join(loc.describe() for loc in locs[:5])
-            extra = f" (+{len(locs) - 5} more)" if len(locs) > 5 else ""
             title = "Cluster of copy-shifted subsequences"
             msg = (
-                f"Cluster of {len(segs)} subsequences ({length} values each, {scope}): "
-                f"{shown}{extra}."
+                f"Cluster of {len(segs)} subsequences ({length} values each, {scope})."
             )
         findings.append(
             Finding(
@@ -556,7 +702,7 @@ def detect_duplication(
         for s in sheets
         for c in s.numeric_columns()
         if not column_is_trivial(c)
-        and not is_axis_or_metadata_header(c.header)
+        and not is_axis_column(c)
         and not is_arithmetic_sequence(c.numeric_values())
     ]
     periodic = [find_period(c.numeric_values()) is not None for c in columns]
@@ -573,46 +719,148 @@ def detect_duplication(
     block_uf = _UnionFind()
     near_uf = _UnionFind()
 
-    for pass_name, digits in (("exact", 10), ("near", near_sig_digits)):
-        for run in find_duplicate_runs(columns, min_run=min_run, sig_digits=digits):
-            pair = (min(run.col_a, run.col_b), max(run.col_a, run.col_b))
-            if pass_name == "near" and pair in dup_pairs:
-                continue
-            if run.col_a == run.col_b and periodic[run.col_a]:
-                continue  # periodic column: reported by the pattern detector instead
-            ca, cb = columns[run.col_a], columns[run.col_b]
-            if not _subsequence_passes_guards(
-                ca, run.start_a, cb, run.start_b, run.length, long_col_threshold, long_col_min_run
-            ):
-                continue
+    # Pass 1: Exact duplicates (10 significant digits)
+    for run in find_duplicate_runs(columns, min_run=min_run, sig_digits=10):
+        pair = (min(run.col_a, run.col_b), max(run.col_a, run.col_b))
+        if run.col_a == run.col_b and periodic[run.col_a]:
+            continue  # periodic column: reported by the pattern detector instead
+        ca, cb = columns[run.col_a], columns[run.col_b]
+        if not _subsequence_passes_guards(
+            ca, run.start_a, cb, run.start_b, run.length, long_col_threshold, long_col_min_run
+        ):
+            continue
 
-            dup_pairs.add(pair)
-            full = _is_full_column(ca, run.start_a, run.length) and _is_full_column(
-                cb, run.start_b, run.length
+        dup_pairs.add(pair)
+        full = _is_full_column(ca, run.start_a, run.length) and _is_full_column(
+            cb, run.start_b, run.length
+        )
+        if full:
+            col_uf.union(run.col_a, run.col_b)
+            col_lengths[run.col_a] = run.length
+            col_lengths[run.col_b] = run.length
+            full_pairs[(_sheet_key(ca), _sheet_key(cb))].add(run.col_a)
+            full_pairs[(_sheet_key(cb), _sheet_key(ca))].add(run.col_b)
+        else:
+            block_uf.union(
+                (run.col_a, run.start_a, run.length),
+                (run.col_b, run.start_b, run.length),
             )
-            if pass_name == "exact":
-                if full:
-                    col_uf.union(run.col_a, run.col_b)
-                    col_lengths[run.col_a] = run.length
-                    col_lengths[run.col_b] = run.length
-                    full_pairs[(_sheet_key(ca), _sheet_key(cb))].add(run.col_a)
-                    full_pairs[(_sheet_key(cb), _sheet_key(ca))].add(run.col_b)
-                else:
-                    block_uf.union(
-                        (run.col_a, run.start_a, run.length),
-                        (run.col_b, run.start_b, run.length),
-                    )
-            else:
-                near_uf.union(
-                    (run.col_a, run.start_a, run.length),
-                    (run.col_b, run.start_b, run.length),
-                )
+
+    # Identify exact full-column non-representatives so the near-duplicate pass
+    # only compares one representative per exact cluster (avoids bloated N-way
+    # near-duplicate findings that re-list already-flagged exact copies).
+    exact_col_nonrep: set[int] = set()
+    near_full_cols: set[int] = set()
+    for comp in col_uf.components():
+        members = sorted(int(ci) for ci in comp)
+        if len(members) >= 2:
+            exact_col_nonrep.update(members[1:])
+
+    # Pass 2a: whole-column near duplicates (tolerance based, robust to rounding boundaries)
+    for ia, ib in _near_full_columns(columns, exact_col_nonrep, min_run, near_sig_digits):
+        pair = (min(ia, ib), max(ia, ib))
+        if pair in dup_pairs:
+            continue
+        ca, cb = columns[ia], columns[ib]
+        if is_arithmetic_sequence(ca.numeric_values()):
+            continue
+        dup_pairs.add(pair)
+        sa = int(np.flatnonzero(ca.numeric_mask)[0])
+        sb = int(np.flatnonzero(cb.numeric_mask)[0])
+        near_uf.union((ia, sa, ca.n_numeric), (ib, sb, cb.n_numeric))
+        near_full_cols.update((ia, ib))
+
+    # Pass 2b: Near duplicate subsequences (4 significant digits) across non-redundant columns
+    near_indices = [i for i in range(len(columns)) if i not in exact_col_nonrep]
+    near_columns = [columns[i] for i in near_indices]
+    for run in find_duplicate_runs(near_columns, min_run=min_run, sig_digits=near_sig_digits):
+        orig_a, orig_b = near_indices[run.col_a], near_indices[run.col_b]
+        pair = (min(orig_a, orig_b), max(orig_a, orig_b))
+        if pair in dup_pairs:
+            continue
+        if orig_a in near_full_cols and orig_b in near_full_cols:
+            continue  # already covered by a whole-column near-duplicate cluster
+        if orig_a == orig_b and periodic[orig_a]:
+            continue
+        ca, cb = columns[orig_a], columns[orig_b]
+        if not _subsequence_passes_guards(
+            ca, run.start_a, cb, run.start_b, run.length, long_col_threshold, long_col_min_run
+        ):
+            continue
+        dup_pairs.add(pair)
+        near_uf.union(
+            (orig_a, run.start_a, run.length),
+            (orig_b, run.start_b, run.length),
+        )
+
+    # Whole-sheet duplication: every numeric column of sheet A has an identical twin in sheet B.
+    # Computed before column clusters so whole-sheet copies are not redundantly re-listed
+    # inside column-level DUP-COLUMN findings.
+    numeric_by_sheet: dict[tuple[str, str | None], set[int]] = defaultdict(set)
+    for i, c in enumerate(columns):
+        numeric_by_sheet[_sheet_key(c)].add(i)
+    sheet_uf = _UnionFind()
+    for (sa, sb), dup_cols in full_pairs.items():
+        if str(sa) >= str(sb):
+            continue
+        all_a = numeric_by_sheet[sa]
+        twin = full_pairs.get((sb, sa), set())
+        if len(all_a) >= 2 and dup_cols >= all_a and twin >= numeric_by_sheet[sb]:
+            sheet_uf.union(sa, sb)
+
+    sheet_rep: dict[tuple[str, str | None], tuple[str, str | None]] = {}
+    for comp in sheet_uf.components():
+        sh_keys = sorted(comp, key=str)  # type: ignore[arg-type]
+        if len(sh_keys) < 2:
+            continue
+        for sk in sh_keys[1:]:
+            sheet_rep[sk] = sh_keys[0]
+        locs = [Location(f, sh) for f, sh in sh_keys]
+        n_cols = len(numeric_by_sheet[sh_keys[0]])
+        msg = (
+            f"Every non-index numeric column ({n_cols}) duplicates a column in "
+            f"{locs[1].describe()}."
+            if len(sh_keys) == 2
+            else f"Cluster of {len(sh_keys)} sheets sharing all {n_cols} non-index numeric columns."
+        )
+        findings.append(
+            Finding(
+                rule_dup.rule_id,
+                "Duplicated sheet data",
+                Severity.HIGH,
+                0.95,
+                locs[0],
+                msg,
+                "Confirm these sheets are meant to contain the same dataset; if they "
+                "represent different experiments, one sheet was likely overwritten.",
+                related=locs[1:],
+                details={"kind": "DUP-SHEET", "cluster_size": len(sh_keys), "columns": n_cols},
+            )
+        )
+
+    # Column sets of exact block clusters: a whole-column cluster whose members all sit in a
+    # single block cluster is reported once, by the (larger) block cluster.
+    block_col_sets = [
+        {c for c, _, ln in comp if ln >= columns[c].n_numeric}
+        for comp in block_uf.components()
+        if len(comp) >= 2
+    ]
 
     # Emit one grouped finding per exact full-column cluster
     for comp in col_uf.components():
         members = sorted(int(ci) for ci in comp)
         if len(members) < 2:
             continue
+        if any(set(members) <= bset for bset in block_col_sets):
+            continue
+        present_sheets = {_sheet_key(columns[ci]) for ci in members}
+        filtered = [
+            ci for ci in members
+            if sheet_rep.get(_sheet_key(columns[ci])) not in present_sheets
+        ]
+        if len(filtered) < 2:
+            continue
+        members = filtered
         cols = [columns[ci] for ci in members]
         locs = [c.location() for c in cols]
         length = col_lengths.get(members[0], cols[0].n_numeric)
@@ -621,30 +869,30 @@ def detect_duplication(
             title = "Identical numeric columns"
             msg = f"All {length} numeric values are identical to {locs[1].describe()} ({scope})."
         else:
-            shown = ", ".join(loc.describe() for loc in locs[:5])
-            extra = f" (+{len(locs) - 5} more)" if len(locs) > 5 else ""
             title = f"Cluster of {len(members)} identical numeric columns"
             msg = (
-                f"{len(members)} columns share all {length} identical numeric values "
-                f"({scope}): {shown}{extra}."
+                f"{len(members)} columns share all {length} identical numeric values ({scope})."
             )
+        details = {
+            "kind": "DUP-COLUMN",
+            "cluster_size": len(members),
+            "length": length,
+            "scope": scope,
+            "pass": "exact",
+        }
+        sev, conf, msg = _apply_reference_downgrade(cols, Severity.HIGH, 0.95, msg, details)
+        sev, conf, msg = _apply_processing_downgrade(cols, sev, conf, msg, details)
         findings.append(
             Finding(
                 rule_dup.rule_id,
                 title,
-                Severity.HIGH,
-                0.95,
+                sev,
+                conf,
                 locs[0],
                 msg,
                 rule_dup.recommended_action,
                 related=locs[1:],
-                details={
-                    "kind": "DUP-COLUMN",
-                    "cluster_size": len(members),
-                    "length": length,
-                    "scope": scope,
-                    "pass": "exact",
-                },
+                details=details,
             )
         )
 
@@ -666,13 +914,16 @@ def detect_duplication(
             title = "Duplicated block of values"
             msg = f"{length} consecutive values are identical to {locs[1].describe()} ({scope})."
         else:
-            shown = ", ".join(loc.describe() for loc in locs[:5])
-            extra = f" (+{len(locs) - 5} more)" if len(locs) > 5 else ""
             title = f"Cluster of {len(segs)} duplicated blocks"
-            msg = (
-                f"{len(segs)} blocks share {length} identical consecutive values "
-                f"({scope}): {shown}{extra}."
-            )
+            msg = f"{len(segs)} blocks share {length} identical consecutive values ({scope})."
+        details = {
+            "kind": "DUP-BLOCK",
+            "cluster_size": len(segs),
+            "length": length,
+            "scope": scope,
+            "pass": "exact",
+        }
+        sev, conf, msg = _apply_reference_downgrade(cols, sev, conf, msg, details)
         findings.append(
             Finding(
                 rule_dup.rule_id,
@@ -683,13 +934,7 @@ def detect_duplication(
                 msg,
                 rule_dup.recommended_action,
                 related=locs[1:],
-                details={
-                    "kind": "DUP-BLOCK",
-                    "cluster_size": len(segs),
-                    "length": length,
-                    "scope": scope,
-                    "pass": "exact",
-                },
+                details=details,
             )
         )
 
@@ -705,17 +950,20 @@ def detect_duplication(
         conf = min(0.85, 0.5 + 0.02 * length)
         if len(segs) == 2:
             title = "Near-identical values"
+            whole = all(ln >= columns[c].n_numeric for c, _, ln in segs)
             msg = (
-                f"{length} consecutive values match {locs[1].describe()} after rounding "
+                f"All {length} values agree with {locs[1].describe()} to {near_sig_digits} "
+                f"significant digits - one column looks like a re-rounded copy of the other "
+                f"({scope})."
+                if whole
+                else f"{length} consecutive values match {locs[1].describe()} after rounding "
                 f"to {near_sig_digits} significant digits ({scope})."
             )
         else:
-            shown = ", ".join(loc.describe() for loc in locs[:5])
-            extra = f" (+{len(locs) - 5} more)" if len(locs) > 5 else ""
             title = f"Cluster of {len(segs)} near-identical sequences"
             msg = (
                 f"{len(segs)} sequences ({length} values each) match to {near_sig_digits} "
-                f"significant digits ({scope}): {shown}{extra}."
+                f"significant digits ({scope})."
             )
         findings.append(
             Finding(
@@ -737,50 +985,14 @@ def detect_duplication(
             )
         )
 
-    # Whole-sheet duplication: every numeric column of sheet A has an identical twin in sheet B.
-    numeric_by_sheet: dict[tuple[str, str | None], set[int]] = defaultdict(set)
-    for i, c in enumerate(columns):
-        numeric_by_sheet[_sheet_key(c)].add(i)
-    sheet_uf = _UnionFind()
-    for (sa, sb), dup_cols in full_pairs.items():
-        if str(sa) >= str(sb):
-            continue
-        all_a = numeric_by_sheet[sa]
-        twin = full_pairs.get((sb, sa), set())
-        if len(all_a) >= 2 and dup_cols >= all_a and twin >= numeric_by_sheet[sb]:
-            sheet_uf.union(sa, sb)
-    for comp in sheet_uf.components():
-        sh_keys = sorted(comp, key=str)  # type: ignore[arg-type]
-        if len(sh_keys) < 2:
-            continue
-        locs = [Location(f, sh) for f, sh in sh_keys]
-        n_cols = len(numeric_by_sheet[sh_keys[0]])
-        msg = (
-            f"Every non-index numeric column ({n_cols}) duplicates a column in "
-            f"{locs[1].describe()}."
-            if len(sh_keys) == 2
-            else f"Cluster of {len(sh_keys)} sheets sharing all {n_cols} non-index numeric columns: "
-            + ", ".join(loc.describe() for loc in locs[:5])
-            + (f" (+{len(locs) - 5} more)." if len(locs) > 5 else ".")
-        )
-        findings.append(
-            Finding(
-                rule_dup.rule_id,
-                "Duplicated sheet data",
-                Severity.HIGH,
-                0.95,
-                locs[0],
-                msg,
-                "Confirm these sheets are meant to contain the same dataset; if they "
-                "represent different experiments, one sheet was likely overwritten.",
-                related=locs[1:],
-                details={"kind": "DUP-SHEET", "cluster_size": len(sh_keys), "columns": n_cols},
-            )
-        )
-
     # SL-DUP-002: Shift/Scale duplication (excluding pairs already flagged as SL-DUP-001)
-    non_periodic_cols = [c for c, is_p in zip(columns, periodic) if not is_p]
-    idx_map = [i for i, is_p in enumerate(periodic) if not is_p]
+    # Exact-copy non-representatives are skipped: any transform of them is a transform of
+    # their representative, which would only re-report the same relationship.
+    keep = [
+        not is_p and i not in exact_col_nonrep for i, is_p in enumerate(periodic)
+    ]
+    non_periodic_cols = [c for c, k in zip(columns, keep) if k]
+    idx_map = [i for i, k in enumerate(keep) if k]
     rev_map = {old: new for new, old in enumerate(idx_map)}
     remapped_excluded = {
         (min(rev_map[a], rev_map[b]), max(rev_map[a], rev_map[b]))

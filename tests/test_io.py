@@ -105,3 +105,28 @@ def test_discover_and_load_skips_hidden_lock_and_handles_corrupt(tmp_path: Path)
 def test_missing_path_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         discover_files(tmp_path / "does_not_exist")
+
+
+def test_xlsx_row_cap_warning_and_trailing_empty_trim(tmp_path: Path) -> None:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Big"
+    ws.append(["X", "Y"])
+    for i in range(25):
+        ws.append([i, i * 2.5])
+    # Add trailing empty formatted rows
+    for _ in range(10):
+        ws.append([None, None])
+    p = tmp_path / "capped.xlsx"
+    wb.save(p)
+
+    # Full read trims trailing empty rows
+    full = load_sources(p)
+    assert full.warnings == []
+    assert full.sheets[0].n_rows == 26
+
+    # Capped read truncates cleanly and emits a warning
+    capped = load_sources(p, max_rows=10)
+    assert len(capped.warnings) == 1
+    assert "exceeds 10 rows" in capped.warnings[0]
+    assert capped.sheets[0].n_rows == 10

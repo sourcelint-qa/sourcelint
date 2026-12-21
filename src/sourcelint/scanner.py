@@ -11,6 +11,7 @@ from typing import Callable
 from .detectors import duplication, excel, prng, stats
 from .io_utils import SheetData, load_sources
 from .models import Finding
+from .presets import apply_preset_adjustments, check_preset_readiness, get_preset
 
 
 @dataclass
@@ -27,6 +28,11 @@ class ScanConfig:
     shift_corr_threshold: float = 0.9999
     terminal_digit_min_n: int = 50
     grim_items: int = 1
+    scale_min: int | None = None
+    scale_max: int | None = None
+    date_seeds: tuple[int, ...] = ()
+    date_stream_length: int = prng.DEFAULT_DATE_STREAM_LENGTH
+    preset: str | None = None
 
 
 @dataclass
@@ -64,6 +70,8 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
         config: Optional :class:`ScanConfig`.
     """
     cfg = config or ScanConfig()
+    if cfg.preset:
+        get_preset(cfg.preset)  # validate early
     t0 = time.perf_counter()
     started = datetime.now().astimezone().isoformat(timespec="seconds")
     loaded = load_sources(path)
@@ -78,7 +86,7 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
             lambda: prng.detect_trivial_patterns(sheet, cfg.prng_min_length),
             warnings,
         )
-        findings += _safe(
+        prng_hits = _safe(
             f"prng@{where}",
             lambda: prng.detect_prng_sequences(
                 sheet,
@@ -86,6 +94,25 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
                 cfg.prng_stream_length,
                 cfg.prng_min_length,
                 cfg.prng_corr_threshold,
+                date_seeds=cfg.date_seeds,
+                date_stream_length=cfg.date_stream_length,
+            ),
+            warnings,
+        )
+        findings += prng_hits
+        flagged_prng_cols = {
+            (c.block, c.index)
+            for f in prng_hits
+            for c in sheet.columns
+            if f.location.column == c.label
+        }
+        findings += _safe(
+            f"prng-noise@{where}",
+            lambda ex=flagged_prng_cols: prng.detect_prng_noise(
+                sheet,
+                cfg.seeds,
+                cfg.prng_stream_length,
+                exclude_columns=ex,
             ),
             warnings,
         )
@@ -93,6 +120,16 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
         findings += _safe(
             f"grim@{where}",
             lambda: stats.check_grim_table(sheet, cfg.grim_items),
+            warnings,
+        )
+        findings += _safe(
+            f"grimmer@{where}",
+            lambda: stats.check_grimmer_table(sheet, cfg.grim_items),
+            warnings,
+        )
+        findings += _safe(
+            f"sprite@{where}",
+            lambda: stats.check_sprite_table(sheet, cfg.scale_min, cfg.scale_max),
             warnings,
         )
         findings += _safe(
@@ -129,6 +166,15 @@ def scan(path: str | Path, config: ScanConfig | None = None) -> ScanResult:
                     lambda p=sheet.path, lbl=sheet.file: excel.inspect_excel_workbook(p, lbl),
                     warnings,
                 )
+
+    if cfg.preset:
+        preset_key = cfg.preset
+        findings += _safe(
+            f"preset@{preset_key}",
+            lambda: check_preset_readiness(loaded.sheets, preset_key),
+            warnings,
+        )
+        findings = apply_preset_adjustments(findings, preset_key)
 
     findings.sort(key=lambda f: f.sort_key())
     return ScanResult(

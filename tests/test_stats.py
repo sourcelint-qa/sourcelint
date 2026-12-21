@@ -9,11 +9,17 @@ import pytest
 
 from sourcelint.detectors.stats import (
     check_grim_table,
+    check_grimmer_table,
     check_repeated_summary_values,
+    check_sprite_table,
     check_summary_rows,
     check_terminal_digits,
+    continuous_bounds_consistent,
     grim_applicable,
     grim_consistent,
+    grimmer_applicable,
+    grimmer_consistent,
+    sprite_integer_consistent,
 )
 from sourcelint.io_utils import build_sheet
 from sourcelint.models import Severity
@@ -119,3 +125,100 @@ def test_check_terminal_digits_only_for_large_n_and_low_severity() -> None:
 
     sh_small = build_sheet("small.csv", Path("small.csv"), None, grid[:31])
     assert check_terminal_digits(sh_small, min_n=50) == []
+
+
+def test_grimmer_helper_and_table() -> None:
+    # Real integer dataset: [1, 2, 2, 3, 3, 3, 4, 4, 5, 5] -> N=10, mean=3.20, sd=1.31656 -> 1.32
+    xs = np.array([1, 2, 2, 3, 3, 3, 4, 4, 5, 5], dtype=float)
+    real_mean = round(float(xs.mean()), 2)
+    real_sd = round(float(xs.std(ddof=1)), 2)
+    real_pop_sd = round(float(xs.std(ddof=0)), 2)
+    real_sem = round(float(xs.std(ddof=1) / np.sqrt(len(xs))), 2)
+
+    assert grimmer_applicable(real_sd, n=10, mean_decimals=2, sd_decimals=2) is True
+    assert grimmer_consistent(real_mean, real_sd, n=10, mean_decimals=2, sd_decimals=2) is True
+    assert grimmer_consistent(real_mean, real_pop_sd, n=10, mean_decimals=2, sd_decimals=2) is True
+    assert grimmer_consistent(
+        real_mean, real_sem, n=10, mean_decimals=2, sd_decimals=2, is_sem=True
+    ) is True
+
+    # Impossible SD for N=10, mean=3.20 (sum=32, even -> sum_sq must be even):
+    # sum_sq = 118 -> sd = sqrt((118 - 102.4)/9) = 1.3166 (1.32)
+    # sum_sq = 116 -> sd = sqrt((116 - 102.4)/9) = 1.2293 (1.23)
+    # So sd = 1.27 is strictly between valid even sum_sq values (116 and 118) -> IMPOSSIBLE!
+    assert grimmer_consistent(3.20, 1.27, n=10, mean_decimals=2, sd_decimals=2) is False
+
+    # Table check: 3 valid rows + 1 impossible GRIMMER row -> WARN
+    grid = [
+        ["Group", "N", "Mean", "SD"],
+        ["A", 10, "3.20", "1.32"],
+        ["B", 10, "3.20", "1.23"],
+        ["C", 10, "3.20", "1.27"],  # impossible
+        ["D", 10, "3.00", "1.41"],
+    ]
+    sh = build_sheet("grimmer.csv", Path("grimmer.csv"), None, grid)
+    findings = check_grimmer_table(sh)
+    assert len(findings) == 1
+    assert findings[0].rule_id == "SL-STAT-005"
+    assert findings[0].severity is Severity.WARN
+    assert findings[0].details["failed"] == 1
+
+
+def test_sprite_continuous_bounds_and_exact_integer_dp() -> None:
+    # 1. Continuous [Min, Max] bounds:
+    # Real continuous sample
+    rng = np.random.default_rng(123456)
+    vals = np.round(rng.normal(50.0, 5.0, 15), 2)
+    ok, _, _ = continuous_bounds_consistent(
+        round(float(vals.mean()), 2), round(float(vals.std(ddof=1)), 2),
+        15, float(vals.min()), float(vals.max()), 2, 2, 2, 2,
+    )
+    assert ok is True
+
+    # Impossible SD > max possible for [Min=10, Max=20, N=10, Mean=15] (max sample SD ~ 5.27)
+    ok_hi, reason_hi, _ = continuous_bounds_consistent(15.00, 7.50, 10, 10.0, 20.0, 2, 2, 1, 1)
+    assert ok_hi is False
+    assert reason_hi is not None and "maximum" in reason_hi
+
+    # Impossible SD < min possible for attained [Min=0, Max=100, N=10, Mean=50]
+    # Min SSE = 50^2 + 50^2 = 5000 -> min pop SD = sqrt(500) = 22.36
+    ok_lo, reason_lo, _ = continuous_bounds_consistent(50.00, 10.00, 10, 0.0, 100.0, 2, 2, 1, 1)
+    assert ok_lo is False
+    assert reason_lo is not None and "minimum" in reason_lo
+
+    # 2. Exact integer SPRITE DP on Likert 1..5:
+    # Valid Likert 1..5 sample of N=12
+    lik = np.array([1, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5], dtype=float)
+    assert sprite_integer_consistent(
+        round(float(lik.mean()), 2), round(float(lik.std(ddof=1)), 2),
+        12, 1, 5, 2, 2, attained=False,
+    ) is True
+    # Impossible: N=10 on 1..5 with Mean=4.50 -> max possible sample SD is 1.27; SD=1.80 is impossible
+    assert sprite_integer_consistent(4.50, 1.80, 10, 1, 5, 2, 2, attained=False) is False
+
+    # 3. Table test: catches both continuous-bounds impossibility and integer SPRITE impossibility
+    grid_bounds = [
+        ["Cond", "N", "Mean", "SD", "Min", "Max"],
+        ["Ctrl", 10, "15.00", "3.10", "10.0", "20.0"],
+        ["Bad", 10, "15.00", "8.50", "10.0", "20.0"],  # impossible for [10, 20]
+    ]
+    sh_b = build_sheet("bounds.csv", Path("bounds.csv"), None, grid_bounds)
+    fb = check_sprite_table(sh_b)
+    assert any(
+        f.rule_id == "SL-STAT-006" and f.details["kind"] == "SUMMARY-BOUNDS-IMPOSSIBLE"
+        and f.severity is Severity.HIGH
+        for f in fb
+    )
+
+    grid_lik = [
+        ["Item", "N", "Mean", "SD"],
+        ["Q1", 12, f"{lik.mean():.2f}", f"{lik.std(ddof=1):.2f}"],
+        ["Q2", 10, "4.50", "1.80"],  # impossible on 1..5
+        ["Q3", 10, "3.00", "1.25"],
+    ]
+    sh_l = build_sheet("likert.csv", Path("likert.csv"), None, grid_lik)
+    fl = check_sprite_table(sh_l, scale_min=1, scale_max=5)
+    assert any(
+        f.rule_id == "SL-STAT-006" and f.details["kind"] == "SPRITE-IMPOSSIBLE"
+        for f in fl
+    )
