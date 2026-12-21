@@ -13,10 +13,8 @@ jobs:
   publish-mcp:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Clone repository
+        run: git clone --depth 1 --branch "${GITHUB_REF_NAME:-main}" "https://github.com/${GITHUB_REPOSITORY}.git" .
 
       - name: Install mcp-publisher
         run: |
