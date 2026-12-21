@@ -435,12 +435,16 @@
 
     document.querySelectorAll("[data-i18n]").forEach(function (el) {
       var key = el.getAttribute("data-i18n");
-      if (key) el.textContent = t(key);
+      if (key && (Object.prototype.hasOwnProperty.call(DICT[currentLang] || {}, key) || Object.prototype.hasOwnProperty.call(DICT.en, key))) {
+        el.textContent = t(key);
+      }
     });
 
     document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
       var key = el.getAttribute("data-i18n-html");
-      if (key) el.innerHTML = t(key);
+      if (key && (Object.prototype.hasOwnProperty.call(DICT[currentLang] || {}, key) || Object.prototype.hasOwnProperty.call(DICT.en, key))) {
+        el.innerHTML = t(key);
+      }
     });
 
     document.querySelectorAll("[data-lang-toggle]").forEach(function (btn) {

@@ -172,7 +172,7 @@
 
   function ensureWorker() {
     if (worker) return worker;
-    worker = new Worker("./worker.js?v=0.6.0");
+    worker = new Worker("./worker.js?v=0.6.1");
     worker.onmessage = function (event) {
       var msg = event.data || {};
       if (msg.type === "status") {
