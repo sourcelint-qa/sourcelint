@@ -1256,3 +1256,47 @@ details.more-findings > summary {
     grid-template-columns: 1fr;
   }
 }
+
+/* FAQ Accordion */
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  max-width: 860px;
+}
+
+.faq-item {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1.15rem;
+  transition: border-color 0.15s ease;
+}
+
+.faq-item[open] {
+  border-color: var(--border-strong);
+}
+
+.faq-item > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.96rem;
+  color: var(--text);
+  list-style-position: outside;
+  margin-left: 1rem;
+}
+
+.faq-item > p {
+  margin: 0.65rem 0 0 1rem;
+  font-size: 0.91rem;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.faq-item code {
+  font-size: 0.83rem;
+  background: var(--surface-alt);
+  padding: 0.08rem 0.32rem;
+  border-radius: 3px;
+  color: var(--text);
+}

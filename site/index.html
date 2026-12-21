@@ -7,7 +7,7 @@
   <meta name="description" content="100% offline, zero-LLM, open-source CLI linter for academic manuscript Source Data (Excel/CSV). Catch placeholders, PRNG sequences, copy-shifted duplicates, and Excel formula anomalies before submission.">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://sourcelint.com/">
-  <link rel="stylesheet" href="./styles.css?v=0.6.3">
+  <link rel="stylesheet" href="./styles.css?v=0.6.4">
   <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM-readable summary">
   <script type="application/ld+json">
   {
@@ -45,6 +45,7 @@
           <a href="./scan.html" data-i18n="nav.scanner">Browser Scanner</a>
           <a href="#rules" data-i18n="nav.rules">Rulebook</a>
           <a href="#report-preview" data-i18n="nav.sample">Sample Report</a>
+          <a href="#faq" data-i18n="nav.faq">FAQ</a>
           <a href="#expert-review" data-i18n="nav.review">Expert Review</a>
         </nav>
         <button class="lang-toggle" type="button" data-lang-toggle aria-label="Switch language to Chinese">中文</button>
@@ -303,7 +304,70 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
       </div>
     </section>
 
-    <!-- 5. Confidential Pre-Submission Expert Review -->
+    <!-- 5. Frequently Asked Questions -->
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="faq.title">Frequently Asked Questions</h2>
+          <p data-i18n="faq.sub">
+            Common questions from PIs, authors, and data managers about privacy, supported formats, and interpreting flags.
+          </p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary data-i18n="faq.q1">Do my unpublished files ever leave my computer or get sent to an AI?</summary>
+            <p data-i18n="faq.a1">
+              No. SourceLint has no backend server, no cloud APIs, no LLMs, and no telemetry. The browser scanner runs 100% locally inside your browser via Pyodide WebAssembly (you can even disconnect from Wi-Fi after the engine loads), and the CLI and MCP server run completely offline on your machine.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q2">Which file formats and journals are supported?</summary>
+            <p data-i18n-html="faq.a2">
+              Supports <code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>, <code>.tsv</code>, GraphPad Prism (<code>.pzfx</code>), LibreOffice Calc (<code>.ods</code>), and <code>.zip</code> archives. SourceLint works for <strong>any peer-reviewed journal</strong>, preprint, or data repository, with optional built-in checklist presets for <em>Nature</em> Portfolio, <em>Science</em> Family, <em>Cell Press</em>, and <em>eLife</em>.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q3">Does a HIGH flag mean data fabrication or misconduct?</summary>
+            <p data-i18n="faq.a3">
+              No. SourceLint is a pre-submission QA linter, not an automated misconduct detector. Shared control groups, re-plotted reference curves, unit conversions, or intentional simulations are common benign causes. Every flag provides exact file, sheet, column, and row coordinates so you can verify against raw lab records.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q4">Will my unpublished numbers appear in the exported report?</summary>
+            <p data-i18n-html="faq.a4">
+              Not by default. All Markdown, HTML, JSON, and PDF reports redact raw cell values unless you explicitly opt in (<code>--show-values</code> in CLI or unchecking &ldquo;Redact raw values&rdquo; in the browser scanner), making reports safe to share with co-authors or external reviewers.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q5">Why does the first browser scan take longer than subsequent scans?</summary>
+            <p data-i18n="faq.a5">
+              On the first visit, your browser downloads the local Python WebAssembly engine and builds the cached PRNG reference index in local memory. Subsequent scans in the same session skip this step and usually finish in a few seconds.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q6">Can I use SourceLint inside Claude, Cursor, or VS Code?</summary>
+            <p data-i18n-html="faq.a6">
+              Yes. Install <code>pip install "sourcelint[mcp]"</code> and register <code>sourcelint-mcp</code> (also listed in the official MCP Registry as <code>io.github.sourcelint-qa/sourcelint</code>). Your AI assistant can then run local scans and summarize findings without uploading raw spreadsheets.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q7">Is SourceLint free, and when should I request Expert Review?</summary>
+            <p data-i18n-html="faq.a7">
+              SourceLint is completely free and open-source under <strong>AGPL-3.0</strong>. Most labs run it independently at zero cost. If you want an independent human second opinion on flagged items before submission—using only your redacted report or a read-only VDI—email <code>review@sourcelint.com</code> (optional mutual NDA available).
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Confidential Pre-Submission Expert Review -->
     <section id="expert-review" class="section section-alt">
       <div class="container">
         <div class="section-header">
@@ -438,7 +502,7 @@ sourcelint scan ./source_data --out report.md --html report.html"><span class="c
     </div>
   </footer>
 
-  <script src="./i18n.js?v=0.6.3" defer></script>
-  <script src="./app.js?v=0.6.3" defer></script>
+  <script src="./i18n.js?v=0.6.4" defer></script>
+  <script src="./app.js?v=0.6.4" defer></script>
 </body>
 </html>
