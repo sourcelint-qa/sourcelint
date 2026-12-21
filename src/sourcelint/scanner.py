@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .detectors import duplication, excel, prng, stats
 from .io_utils import SheetData, load_sources
@@ -96,6 +96,21 @@ def scan(
     started = datetime.now().astimezone().isoformat(timespec="seconds")
     report(0.0, "load")
     loaded = load_sources(path)
+    try:
+        return _scan_loaded(path, loaded, cfg, t0, started, report, progress is not None)
+    finally:
+        loaded.close()
+
+
+def _scan_loaded(
+    path: str | Path,
+    loaded: Any,
+    cfg: ScanConfig,
+    t0: float,
+    started: str,
+    report: Callable[..., None],
+    has_progress: bool,
+) -> ScanResult:
     warnings = list(loaded.warnings)
     findings: list[Finding] = []
 
@@ -105,7 +120,7 @@ def scan(
     ]
     total_weight = float(sum(weights)) or 1.0
 
-    if progress is not None and any(w > 1 for w in weights):
+    if has_progress and any(w > 1 for w in weights):
         # Build the (cached) PRNG reference indexes up front so the first sheet
         # does not appear to stall while they are generated.
         report(0.12, "index")
@@ -179,6 +194,11 @@ def scan(
         findings += _safe(
             f"sprite@{where}",
             lambda: stats.check_sprite_table(sheet, cfg.scale_min, cfg.scale_max),
+            warnings,
+        )
+        findings += _safe(
+            f"pvalues@{where}",
+            lambda: stats.check_pvalues_table(sheet),
             warnings,
         )
         findings += _safe(

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  var SUPPORTED_EXTS = [".xlsx", ".xlsm", ".xls", ".csv", ".tsv"];
+  var SUPPORTED_EXTS = [".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".pzfx", ".ods", ".zip"];
 
   function tr(key, vars) {
     return window.SourceLintI18n ? window.SourceLintI18n.t(key, vars) : key;
@@ -21,6 +21,9 @@
   var fileCountEl = document.getElementById("file-count");
   var fileListEl = document.getElementById("file-list");
   var presetSelect = document.getElementById("preset-select");
+  var scaleMinInput = document.getElementById("scale-min-input");
+  var scaleMaxInput = document.getElementById("scale-max-input");
+  var dateSeedsInput = document.getElementById("date-seeds-input");
   var redactToggle = document.getElementById("redact-toggle");
   var runScanBtn = document.getElementById("run-scan-btn");
   var clearBtn = document.getElementById("clear-btn");
@@ -520,6 +523,17 @@
   async function runScan() {
     if (selectedFiles.size === 0 || isScanning) return;
     showError("");
+
+    var sMinStr = scaleMinInput ? scaleMinInput.value.trim() : "";
+    var sMaxStr = scaleMaxInput ? scaleMaxInput.value.trim() : "";
+    var scaleMin = sMinStr !== "" ? parseInt(sMinStr, 10) : null;
+    var scaleMax = sMaxStr !== "" ? parseInt(sMaxStr, 10) : null;
+    if ((scaleMin === null) !== (scaleMax === null) || (scaleMin !== null && (isNaN(scaleMin) || isNaN(scaleMax) || scaleMin >= scaleMax))) {
+      showError(tr("scan.err.scale"));
+      return;
+    }
+    var dateSeeds = dateSeedsInput ? dateSeedsInput.value.trim() : "";
+
     isScanning = true;
     runScanBtn.disabled = true;
     runScanBtn.classList.add("is-busy");
@@ -548,6 +562,9 @@
           files: filePayloads,
           redact: redactToggle.checked,
           preset: presetSelect ? presetSelect.value : "",
+          scaleMin: scaleMin,
+          scaleMax: scaleMax,
+          dateSeeds: dateSeeds,
         },
         transferables
       );

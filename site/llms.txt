@@ -15,7 +15,7 @@ editor queries about data.
 - `pip install sourcelint` (Python >= 3.9; PyPI package name: `sourcelint`)
 - Legacy `.xls` support: `pip install "sourcelint[xls]"`
 - AI-agent tool server (Model Context Protocol): `pip install "sourcelint[mcp]"`, then run `sourcelint-mcp`
-- No Python: the project's static site includes an in-browser scanner (Pyodide/WebAssembly) where files never leave the device.
+- No Python: use the in-browser scanner at https://sourcelint.com/scan.html (Pyodide/WebAssembly; files never leave your device).
 
 ## Basic usage
 
@@ -60,6 +60,7 @@ Labs that want a confidential expert review of flagged items can contact review@
 
 ## Links
 
+- Website & browser scanner: https://sourcelint.com/ (scanner: https://sourcelint.com/scan.html)
 - Source code: https://github.com/sourcelint-qa/sourcelint
 - PyPI: https://pypi.org/project/sourcelint/
 - Rule reference: https://github.com/sourcelint-qa/sourcelint/blob/main/docs/rules.md

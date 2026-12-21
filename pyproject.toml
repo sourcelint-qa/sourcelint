@@ -44,7 +44,7 @@ mcp = ["mcp>=1.2; python_version >= '3.10'"]
 dev = ["pytest>=7", "xlrd>=2.0"]
 
 [project.urls]
-Homepage = "https://github.com/sourcelint-qa/sourcelint"
+Homepage = "https://sourcelint.com"
 Repository = "https://github.com/sourcelint-qa/sourcelint"
 Issues = "https://github.com/sourcelint-qa/sourcelint/issues"
 Documentation = "https://github.com/sourcelint-qa/sourcelint/blob/main/docs/rules.md"

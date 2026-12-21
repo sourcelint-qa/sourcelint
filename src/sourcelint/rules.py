@@ -176,6 +176,20 @@ RULES: dict[str, RuleSpec] = {
             "transposed SD vs SEM, typos, mismatched exclusions, or scale-range errors."
         ),
     ),
+    "SL-STAT-007": RuleSpec(
+        rule_id="SL-STAT-007",
+        title="Recomputed p-value mismatch (statcheck)",
+        default_severity=Severity.WARN,
+        rationale=(
+            "A reported p-value in a statistical results table disagrees with the "
+            "exact p-value recomputed from the reported test statistic (t, F, chi2, "
+            "or z) and degrees of freedom beyond rounding tolerance."
+        ),
+        recommended_action=(
+            "Re-run the statistical test from raw data; check for transcription typos, "
+            "wrong degrees of freedom, multiple-testing adjustments, or one- vs two-tailed settings."
+        ),
+    ),
     "SL-EXCEL-001": RuleSpec(
         rule_id="SL-EXCEL-001",
         title="Mixed formula and hardcoded numeric values",

@@ -15,6 +15,7 @@ var PYTHON_BRIDGE = [
   "import json, os, shutil",
   "from pathlib import Path",
   "from sourcelint import __version__, scan",
+  "from sourcelint.detectors.prng import expand_date_seeds",
   "from sourcelint.models import Severity",
   "from sourcelint.presets import build_preset_checklist",
   "from sourcelint.report import render_html, render_json, render_markdown",
@@ -69,7 +70,7 @@ var PYTHON_BRIDGE = [
   "    shutil.rmtree(scan_dir, ignore_errors=True)",
   "    os.makedirs(scan_dir, exist_ok=True)",
   "",
-  "def _sl_run_scan(scan_dir, redact=True, preset='', on_progress=None):",
+  "def _sl_run_scan(scan_dir, redact=True, preset='', scale_min=None, scale_max=None, date_seeds='', on_progress=None):",
   "    global _LAST_RESULT",
   "    def _emit(frac, stage, info=None):",
   "        if on_progress is None:",
@@ -81,7 +82,10 @@ var PYTHON_BRIDGE = [
   "        except Exception:",
   "            pass",
   "    try:",
-  "        cfg = ScanConfig(preset=preset or None)",
+  "        s_min = int(scale_min) if scale_min not in (None, '') else None",
+  "        s_max = int(scale_max) if scale_max not in (None, '') else None",
+  "        d_seeds = expand_date_seeds(str(date_seeds).strip()) if str(date_seeds or '').strip() else ()",
+  "        cfg = ScanConfig(preset=preset or None, scale_min=s_min, scale_max=s_max, date_seeds=d_seeds)",
   "        res = scan(scan_dir, cfg, progress=lambda f, s, i: _emit(0.95 * f, s, i))",
   "        if len(res.files) == 1:",
   "            res.target = res.files[0]",
@@ -188,7 +192,15 @@ self.onmessage = async function (event) {
           vars: { current: current, total: total, name: name },
         });
       };
-      var rawJson = runFn(scanDir, Boolean(msg.redact), msg.preset || "", onProgress);
+      var rawJson = runFn(
+        scanDir,
+        Boolean(msg.redact),
+        msg.preset || "",
+        msg.scaleMin !== undefined && msg.scaleMin !== null ? msg.scaleMin : null,
+        msg.scaleMax !== undefined && msg.scaleMax !== null ? msg.scaleMax : null,
+        msg.dateSeeds || "",
+        onProgress
+      );
       runFn.destroy();
 
       self.postMessage({ type: "scan_ok", id: id, payload: JSON.parse(rawJson) });

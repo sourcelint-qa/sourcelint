@@ -327,8 +327,8 @@ def build_preset_checklist(
         ),
         _eval(
             "CHK-3",
-            "Summary statistics match raw data & pass GRIM/GRIMMER/SPRITE bounds",
-            ("SL-STAT-001", "SL-STAT-002", "SL-STAT-003", "SL-STAT-005", "SL-STAT-006"),
+            "Summary statistics match raw data & pass GRIM/GRIMMER/SPRITE/p-value checks",
+            ("SL-STAT-001", "SL-STAT-002", "SL-STAT-003", "SL-STAT-005", "SL-STAT-006", "SL-STAT-007"),
         ),
         _eval(
             "CHK-4",

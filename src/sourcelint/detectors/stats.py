@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
+from typing import Any
 
 import numpy as np
 from scipy import stats as sps
@@ -1078,4 +1079,248 @@ def check_sprite_table(
                     },
                 )
             )
+    return findings
+
+
+# --------------------------------------------------------------------------- #
+# SL-STAT-007: Statcheck-style p-value recomputation (t, F, chi2, z)
+# --------------------------------------------------------------------------- #
+_PVAL_HEADER_RE = re.compile(
+    r"^\s*(?:p|p[\s_.-]*val(?:ue)?s?|sig\.?)\s*$", re.IGNORECASE
+)
+_PVAL_EXCLUDE_RE = re.compile(
+    r"(?:adj|fdr|q[\s_.-]*val|bonf|holm|bh|corr|perm|boot)", re.IGNORECASE
+)
+_T_STAT_RE = re.compile(r"^\s*(?:t|t[\s_.-]*(?:stat(?:istic)?|val(?:ue)?))\s*$", re.IGNORECASE)
+_F_STAT_RE = re.compile(r"^\s*(?:f|f[\s_.-]*(?:stat(?:istic)?|val(?:ue)?))\s*$", re.IGNORECASE)
+_CHI2_STAT_RE = re.compile(
+    r"^\s*(?:chi2|chi[\s_.-]*sq(?:uare|uared)?|χ2|x2)\s*$", re.IGNORECASE
+)
+_Z_STAT_RE = re.compile(r"^\s*(?:z|z[\s_.-]*(?:stat(?:istic)?|score|val(?:ue)?))\s*$", re.IGNORECASE)
+_DF_HEADER_RE = re.compile(
+    r"^\s*(?:df|d\.?f\.?|dof|degrees?\s+of\s+freedom)\s*$", re.IGNORECASE
+)
+_DF1_HEADER_RE = re.compile(
+    r"^\s*(?:df[\s_.-]*1|df[\s_.-]*num(?:erator)?|num[\s_.-]*df)\s*$", re.IGNORECASE
+)
+_DF2_HEADER_RE = re.compile(
+    r"^\s*(?:df[\s_.-]*2|df[\s_.-]*den(?:ominator)?|den[\s_.-]*df)\s*$", re.IGNORECASE
+)
+_INEQ_PVAL_RE = re.compile(r"^\s*([<>]=?)\s*([0-9]*\.?[0-9]+(?:[eE][+-]?\d+)?)\s*$")
+_PAIR_DF_RE = re.compile(r"^\s*\(?\s*([0-9]+(?:\.[0-9]+)?)\s*[,;/]\s*([0-9]+(?:\.[0-9]+)?)\s*\)?\s*$")
+
+
+def _recompute_p_interval(
+    kind: str,
+    stat: float,
+    stat_decimals: int,
+    df1: float | None = None,
+    df2: float | None = None,
+) -> tuple[float, float, float, float, float] | None:
+    """Return ``(p_exact_2t, p2_lo, p2_hi, p1_lo, p1_hi)`` across rounding of ``stat``."""
+    if not math.isfinite(stat):
+        return None
+    tol_s = 0.5 * 10.0 ** (-max(stat_decimals, 0)) + 1e-9
+    s_abs = abs(stat)
+    s_lo = max(0.0, s_abs - tol_s)
+    s_hi = s_abs + tol_s
+
+    if kind == "t":
+        if df1 is None or df1 <= 0:
+            return None
+        p_ex = float(2.0 * sps.t.sf(s_abs, df1))
+        p1_lo, p1_hi = float(sps.t.sf(s_hi, df1)), float(sps.t.sf(s_lo, df1))
+        return p_ex, min(1.0, 2.0 * p1_lo), min(1.0, 2.0 * p1_hi), p1_lo, p1_hi
+    if kind == "z":
+        p_ex = float(2.0 * sps.norm.sf(s_abs))
+        p1_lo, p1_hi = float(sps.norm.sf(s_hi)), float(sps.norm.sf(s_lo))
+        return p_ex, min(1.0, 2.0 * p1_lo), min(1.0, 2.0 * p1_hi), p1_lo, p1_hi
+    if kind == "f":
+        if stat < 0 or df1 is None or df2 is None or df1 <= 0 or df2 <= 0:
+            return None
+        p_ex = float(sps.f.sf(stat, df1, df2))
+        p_lo, p_hi = float(sps.f.sf(s_hi, df1, df2)), float(sps.f.sf(s_lo, df1, df2))
+        return p_ex, p_lo, p_hi, p_lo, p_hi
+    if kind == "chi2":
+        if stat < 0 or df1 is None or df1 <= 0:
+            return None
+        p_ex = float(sps.chi2.sf(stat, df1))
+        p_lo, p_hi = float(sps.chi2.sf(s_hi, df1)), float(sps.chi2.sf(s_lo, df1))
+        return p_ex, p_lo, p_hi, p_lo, p_hi
+    return None
+
+
+def pvalue_consistent(
+    kind: str,
+    stat: float,
+    stat_decimals: int,
+    reported_p: float,
+    p_decimals: int,
+    df1: float | None = None,
+    df2: float | None = None,
+    *,
+    inequality: str | None = None,
+) -> tuple[bool, float, bool]:
+    """Check whether ``reported_p`` is consistent with ``(kind, stat, df1, df2)``.
+
+    Returns ``(consistent, recomputed_p, is_decision_error)``.
+    Accepts both two-tailed and one-tailed p-values for ``t`` and ``z`` tests,
+    and accounts for rounding of both the test statistic and the p-value.
+    """
+    if not (math.isfinite(reported_p) and 0.0 <= reported_p <= 1.0):
+        return False, float("nan"), False
+    res = _recompute_p_interval(kind, stat, stat_decimals, df1, df2)
+    if res is None:
+        return True, float("nan"), False
+    p_ex, p2_lo, p2_hi, p1_lo, p1_hi = res
+    tol_p = 0.5 * 10.0 ** (-max(p_decimals, 0)) + 1e-6
+
+    if inequality in ("<", "<="):
+        ok = (p2_lo <= reported_p + 1e-9) or (p1_lo <= reported_p + 1e-9)
+        dec_err = not ok and (reported_p <= 0.05 < p_ex)
+        return ok, p_ex, dec_err
+    if inequality in (">", ">="):
+        ok = (p2_hi >= reported_p - 1e-9) or (p1_hi >= reported_p - 1e-9)
+        dec_err = not ok and (p_ex < 0.05 <= reported_p)
+        return ok, p_ex, dec_err
+
+    rep_lo, rep_hi = max(0.0, reported_p - tol_p), min(1.0, reported_p + tol_p)
+    ok_2t = not (p2_hi < rep_lo or p2_lo > rep_hi)
+    ok_1t = not (p1_hi < rep_lo or p1_lo > rep_hi)
+    if ok_2t or ok_1t:
+        return True, p_ex, False
+    dec_err = (reported_p < 0.05 < p_ex) or (p_ex < 0.05 < reported_p)
+    return False, p_ex, dec_err
+
+
+def check_pvalues_table(sheet: SheetData) -> list[Finding]:
+    """Recompute p-values from ``t``/``F``/``chi2``/``z`` + ``df`` columns (``SL-STAT-007``)."""
+    p_cols = [
+        c for c in sheet.columns
+        if c.header and _PVAL_HEADER_RE.match(c.header) and not _PVAL_EXCLUDE_RE.search(c.header)
+    ]
+    if not p_cols:
+        return []
+
+    stat_cols: list[tuple[str, Any]] = []
+    for c in sheet.columns:
+        if not c.header or c.n_numeric < 1:
+            continue
+        if _T_STAT_RE.match(c.header):
+            stat_cols.append(("t", c))
+        elif _F_STAT_RE.match(c.header):
+            stat_cols.append(("f", c))
+        elif _CHI2_STAT_RE.match(c.header):
+            stat_cols.append(("chi2", c))
+        elif _Z_STAT_RE.match(c.header):
+            stat_cols.append(("z", c))
+    if not stat_cols:
+        return []
+
+    df_cols = [c for c in sheet.columns if c.header and _DF_HEADER_RE.match(c.header)]
+    df1_cols = [c for c in sheet.columns if c.header and _DF1_HEADER_RE.match(c.header)]
+    df2_cols = [c for c in sheet.columns if c.header and _DF2_HEADER_RE.match(c.header)]
+
+    rule_spec = get_rule("SL-STAT-007")
+    findings: list[Finding] = []
+
+    for pcol in p_cols:
+        # Pair with nearest statistic column in the same block
+        same_blk = [(k, c) for k, c in stat_cols if c is not pcol and c.block == pcol.block]
+        pool = same_blk if same_blk else [(k, c) for k, c in stat_cols if c is not pcol]
+        if not pool:
+            continue
+        kind, scol = min(pool, key=lambda kc: (abs(kc[1].index - pcol.index), kc[1].index))
+
+        dfcol = _pair_column(scol, df_cols)
+        df1col = _pair_column(scol, df1_cols)
+        df2col = _pair_column(scol, df2_cols)
+        if kind in ("t", "chi2") and dfcol is None and df1col is None:
+            continue
+        if kind == "f" and dfcol is None and (df1col is None or df2col is None):
+            continue
+
+        mismatches: list[tuple[int, float, float, bool]] = []
+        n_rows = min(len(pcol.values), len(scol.values))
+        for i in range(n_rows):
+            sv = scol.values[i]
+            if not np.isfinite(sv):
+                continue
+            sdec = int(scol.decimals[i])
+
+            # Parse reported p-value (numeric or inequality string like "< 0.001")
+            ineq: str | None = None
+            pv = pcol.values[i]
+            pdec = int(pcol.decimals[i])
+            if not np.isfinite(pv):
+                raw_txt = (pcol.texts[i] or "") if i < len(pcol.texts) else ""
+                m_ineq = _INEQ_PVAL_RE.match(raw_txt) if raw_txt else None
+                if not m_ineq:
+                    continue
+                ineq = m_ineq.group(1)
+                pv = float(m_ineq.group(2))
+                pdec = len(m_ineq.group(2).split(".")[1]) if "." in m_ineq.group(2) else 0
+            if not (0.0 <= float(pv) <= 1.0):
+                continue
+
+            # Parse df1 / df2
+            df1: float | None = None
+            df2: float | None = None
+            if kind in ("t", "chi2"):
+                src_df = dfcol or df1col
+                if src_df is not None and i < len(src_df.values) and np.isfinite(src_df.values[i]):
+                    df1 = float(src_df.values[i])
+            elif kind == "f":
+                if (
+                    df1col is not None and df2col is not None
+                    and i < len(df1col.values) and i < len(df2col.values)
+                    and np.isfinite(df1col.values[i]) and np.isfinite(df2col.values[i])
+                ):
+                    df1, df2 = float(df1col.values[i]), float(df2col.values[i])
+                elif dfcol is not None:
+                    raw_df = (dfcol.texts[i] or "") if i < len(dfcol.texts) else ""
+                    m_df = _PAIR_DF_RE.match(raw_df) if raw_df else None
+                    if m_df:
+                        df1, df2 = float(m_df.group(1)), float(m_df.group(2))
+
+            ok, p_ex, dec_err = pvalue_consistent(
+                kind, float(sv), sdec, float(pv), pdec, df1, df2, inequality=ineq
+            )
+            if not ok and math.isfinite(p_ex):
+                mismatches.append((i, float(pv), p_ex, dec_err))
+
+        if not mismatches:
+            continue
+        idxs = [m[0] for m in mismatches]
+        rows = [int(pcol.row_numbers[i]) for i in idxs]
+        has_dec_err = any(m[3] for m in mismatches)
+        n_dec = sum(m[3] for m in mismatches)
+        first_rep, first_rec = mismatches[0][1], mismatches[0][2]
+        findings.append(
+            Finding(
+                rule_spec.rule_id,
+                "Decision-changing p-value mismatch (statcheck)" if has_dec_err
+                else rule_spec.title,
+                Severity.HIGH if has_dec_err else Severity.WARN,
+                0.95 if has_dec_err else 0.85,
+                pcol.location(idxs[0], idxs[-1] + 1),
+                f"{len(mismatches)} reported p-value(s) (rows {', '.join(map(str, rows[:10]))}) "
+                f"disagree with exact {kind}-test recomputation from '{scol.name}'"
+                + (f" ({n_dec} cross the p = 0.05 significance threshold)." if has_dec_err else "."),
+                rule_spec.recommended_action,
+                related=[scol.location(idxs[0], idxs[-1] + 1)],
+                details={
+                    "kind": "STATCHECK-DECISION-ERROR" if has_dec_err else "STATCHECK-MISMATCH",
+                    "test": kind,
+                    "mismatches": len(mismatches),
+                    "decision_errors": n_dec,
+                    "rows": rows[:10],
+                    "stat_column": scol.label,
+                },
+                evidence={
+                    "first_reported_p": first_rep,
+                    "first_recomputed_p": round(first_rec, 6),
+                },
+            )
+        )
     return findings

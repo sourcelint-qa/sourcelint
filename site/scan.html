@@ -6,6 +6,7 @@
   <title>SourceLint Browser Scanner — 100% Local WebAssembly QA</title>
   <meta name="description" content="In-browser, zero-upload Pyodide WebAssembly scanner for academic Source Data (Excel/CSV). All checks run locally in your browser; no file data ever leaves your device.">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="canonical" href="https://sourcelint.com/scan.html">
   <link rel="stylesheet" href="./styles.css?v=0.6.0">
 </head>
 <body data-page-title="title.scan">
@@ -61,13 +62,13 @@
             id="file-input"
             type="file"
             multiple
-            accept=".xlsx,.xlsm,.xls,.csv,.tsv"
+            accept=".xlsx,.xlsm,.xls,.csv,.tsv,.pzfx,.ods,.zip"
             hidden
           >
           <div class="dropzone-title" data-i18n="scan.drop.title">Drop Source Data files here</div>
           <p class="dropzone-sub" data-i18n-html="scan.drop.sub">
             Supports <code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>,
-            and <code>.tsv</code> (single or multiple files)
+            <code>.tsv</code>, <code>.pzfx</code> (GraphPad Prism), <code>.ods</code>, and <code>.zip</code>
           </p>
           <button id="browse-btn" class="btn btn-primary btn-sm" type="button" data-i18n="scan.drop.btn">
             Choose Files
@@ -106,6 +107,24 @@
               Run Local Scan
             </button>
           </div>
+
+          <details class="advanced-options">
+            <summary data-i18n="scan.adv.title">Advanced Options (SPRITE integer scale &amp; date seeds)</summary>
+            <div class="advanced-grid">
+              <div class="adv-group">
+                <span class="adv-label" data-i18n="scan.adv.sprite">Integer scale bounds for SPRITE (e.g. Likert 1–5)</span>
+                <div class="adv-pair">
+                  <input id="scale-min-input" type="number" step="1" placeholder="Min (e.g. 1)" aria-label="Scale minimum">
+                  <span class="adv-sep">&ndash;</span>
+                  <input id="scale-max-input" type="number" step="1" placeholder="Max (e.g. 5)" aria-label="Scale maximum">
+                </div>
+              </div>
+              <div class="adv-group">
+                <label class="adv-label" for="date-seeds-input" data-i18n="scan.adv.dates">Calendar date PRNG seeds (YYYY or YYYY-YYYY)</label>
+                <input id="date-seeds-input" type="text" placeholder="e.g. 2025 or 2024-2026" autocomplete="off">
+              </div>
+            </div>
+          </details>
 
           <div id="scan-progress" class="scan-progress" hidden>
             <div class="scan-progress-head">

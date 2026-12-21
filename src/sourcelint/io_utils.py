@@ -21,6 +21,10 @@ import datetime as _dt
 import io
 import math
 import re
+import shutil
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -29,7 +33,14 @@ import numpy as np
 
 from .models import Location
 
-SUPPORTED_EXTENSIONS: tuple[str, ...] = (".xlsx", ".xlsm", ".xls", ".csv", ".tsv")
+SUPPORTED_EXTENSIONS: tuple[str, ...] = (
+    ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".pzfx", ".ods", ".zip",
+)
+_INNER_EXTENSIONS: tuple[str, ...] = (
+    ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".pzfx", ".ods",
+)
+_MAX_ZIP_BYTES = 200 * 1024 * 1024  # 200 MB uncompressed safety cap
+_MAX_ZIP_FILES = 200
 
 _NUMERIC_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 
@@ -348,6 +359,13 @@ class LoadResult:
     files: list[str] = field(default_factory=list)
     sheets: list[SheetData] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    _temp_dirs: list[Path] = field(default_factory=list, repr=False)
+
+    def close(self) -> None:
+        """Remove any temporary directories created while extracting ``.zip`` archives."""
+        while self._temp_dirs:
+            d = self._temp_dirs.pop()
+            shutil.rmtree(d, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -991,9 +1009,256 @@ def read_file(
         grids = _read_xls(path, max_rows, warnings, label)
     elif ext in (".csv", ".tsv"):
         grids = _read_csv(path, max_rows, warnings, label)
+    elif ext == ".pzfx":
+        grids = _read_pzfx(path, max_rows, warnings, label)
+    elif ext == ".ods":
+        grids = _read_ods(path, max_rows, warnings, label)
     else:
         raise ValueError(f"unsupported file type: {path.suffix}")
     return [build_sheet(label, path, name, grid) for name, grid in grids]
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _read_pzfx(
+    path: Path,
+    max_rows: int | None = MAX_SHEET_ROWS,
+    warnings: list[str] | None = None,
+    file_label: str | None = None,
+) -> list[tuple[str, Grid]]:
+    """Parse a GraphPad Prism ``.pzfx`` XML project file into one grid per data table."""
+    tree = ET.parse(path)
+    root = tree.getroot()
+    tables_out: list[tuple[str, Grid]] = []
+    seen_names: dict[str, int] = {}
+
+    for elem in root.iter():
+        if _local_tag(elem.tag) != "Table":
+            continue
+        title = ""
+        headers: list[str] = []
+        col_data: list[list[Any]] = []
+
+        for child in elem:
+            ctag = _local_tag(child.tag)
+            if ctag == "Title":
+                title = "".join(child.itertext()).strip()
+            elif ctag == "RowTitlesColumn":
+                vals: list[Any] = []
+                for sub in child:
+                    if _local_tag(sub.tag) == "Subcolumn":
+                        for d in sub:
+                            if _local_tag(d.tag) == "d":
+                                txt = "".join(d.itertext()).strip()
+                                vals.append(txt if txt else None)
+                if any(v is not None for v in vals):
+                    headers.append("Row Title")
+                    col_data.append(vals)
+            elif ctag in ("XColumn", "XAdvancedColumn", "YColumn"):
+                col_title = ""
+                subcols: list[list[Any]] = []
+                for sub in child:
+                    stag = _local_tag(sub.tag)
+                    if stag == "Title":
+                        col_title = "".join(sub.itertext()).strip()
+                    elif stag == "Subcolumn":
+                        vals = []
+                        for d in sub:
+                            if _local_tag(d.tag) != "d":
+                                continue
+                            if d.attrib.get("Excluded") == "1":
+                                vals.append(None)
+                                continue
+                            txt = "".join(d.itertext()).strip()
+                            vals.append(txt if txt else None)
+                        subcols.append(vals)
+                if not subcols:
+                    continue
+                base_name = col_title or ("X" if ctag.startswith("X") else "Y")
+                for si, vals in enumerate(subcols):
+                    if not any(v is not None for v in vals):
+                        continue
+                    hdr = base_name if len(subcols) == 1 else f"{base_name} (rep {si + 1})"
+                    headers.append(hdr)
+                    col_data.append(vals)
+
+        if not col_data:
+            continue
+        n_rows = max(len(c) for c in col_data)
+        if max_rows is not None and n_rows > max_rows:
+            n_rows = max_rows
+            if warnings is not None:
+                warnings.append(
+                    f"{file_label or path.name} -> {title or elem.attrib.get('ID', 'Table')}: "
+                    f"capped at {max_rows:,} rows."
+                )
+        grid: Grid = [headers]
+        for r in range(n_rows):
+            row = [c[r] if r < len(c) else None for c in col_data]
+            grid.append(_trim_row(row))
+
+        name = title or elem.attrib.get("ID") or f"Table {len(tables_out) + 1}"
+        if name in seen_names:
+            seen_names[name] += 1
+            name = f"{name} ({seen_names[name]})"
+        else:
+            seen_names[name] = 1
+        tables_out.append((name, grid))
+
+    return tables_out
+
+
+def _read_ods(
+    path: Path,
+    max_rows: int | None = MAX_SHEET_ROWS,
+    warnings: list[str] | None = None,
+    file_label: str | None = None,
+) -> list[tuple[str, Grid]]:
+    """Parse an OpenDocument Spreadsheet (``.ods``) via stdlib zipfile + XML."""
+    _TABLE_NS = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+    _OFFICE_NS = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+    _TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+
+    with zipfile.ZipFile(path) as zf:
+        if "content.xml" not in zf.namelist():
+            raise ValueError("missing content.xml in .ods archive")
+        xml_bytes = zf.read("content.xml")
+
+    root = ET.fromstring(xml_bytes)
+    out: list[tuple[str, Grid]] = []
+    for table in root.iter(f"{_TABLE_NS}table"):
+        sheet_name = table.attrib.get(f"{_TABLE_NS}name") or f"Sheet{len(out) + 1}"
+        grid: Grid = []
+        capped = False
+        empty_streak = 0
+
+        for row_el in table.findall(f"{_TABLE_NS}table-row"):
+            row_rep = int(row_el.attrib.get(f"{_TABLE_NS}number-rows-repeated", "1"))
+            row_vals: list[Any] = []
+            for cell_el in row_el:
+                ctag = _local_tag(cell_el.tag)
+                if ctag not in ("table-cell", "covered-table-cell"):
+                    continue
+                col_rep = int(cell_el.attrib.get(f"{_TABLE_NS}number-columns-repeated", "1"))
+                vtype = cell_el.attrib.get(f"{_OFFICE_NS}value-type", "")
+                p_texts = ["".join(p.itertext()).strip() for p in cell_el.findall(f"{_TEXT_NS}p")]
+                disp = "\n".join(t for t in p_texts if t)
+                val: Any = None
+                if vtype in ("float", "percentage", "currency"):
+                    raw_num = cell_el.attrib.get(f"{_OFFICE_NS}value")
+                    if disp and _parse_float_simple(disp) is not None:
+                        val = disp
+                    elif raw_num is not None:
+                        try:
+                            val = float(raw_num)
+                        except ValueError:
+                            val = disp or raw_num
+                elif vtype == "boolean":
+                    val = cell_el.attrib.get(f"{_OFFICE_NS}boolean-value") or disp or None
+                elif disp:
+                    val = disp
+
+                if val is None and col_rep > 256:
+                    continue
+                row_vals.extend([val] * min(col_rep, 4096))
+
+            trimmed = _trim_row(row_vals)
+            if not trimmed:
+                empty_streak += row_rep
+                if empty_streak > _MAX_EMPTY_TAIL_ROWS:
+                    break
+                continue
+
+            if empty_streak > 0 and grid:
+                pad_n = min(empty_streak, 50)
+                for _ in range(pad_n):
+                    if max_rows is not None and len(grid) >= max_rows:
+                        capped = True
+                        break
+                    grid.append([])
+            empty_streak = 0
+
+            eff_rep = min(row_rep, (max_rows - len(grid)) if max_rows is not None else row_rep)
+            if max_rows is not None and row_rep > eff_rep:
+                capped = True
+            for _ in range(max(0, eff_rep)):
+                grid.append(list(trimmed))
+            if capped:
+                break
+
+        if capped and warnings is not None:
+            warnings.append(
+                f"{file_label or path.name} -> {sheet_name}: capped at {max_rows:,} rows."
+            )
+        if grid:
+            out.append((sheet_name, grid))
+    return out
+
+
+def _parse_float_simple(text: str) -> float | None:
+    try:
+        v = float(text.replace(",", ""))
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def _load_zip(
+    zip_path: Path,
+    zip_label: str,
+    max_rows: int | None,
+    result: LoadResult,
+) -> None:
+    """Safely extract supported Source Data files from a ``.zip`` archive and parse them."""
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sourcelint_zip_"))
+    result._temp_dirs.append(tmp_dir)
+    total_bytes = 0
+    extracted_count = 0
+
+    with zipfile.ZipFile(zip_path) as zf:
+        for info in sorted(zf.infolist(), key=lambda i: i.filename.lower()):
+            if info.is_dir():
+                continue
+            parts = Path(info.filename).parts
+            if not parts or any(p in ("..", "") or p.startswith("__MACOSX") or p.startswith(".") for p in parts):
+                continue
+            name = parts[-1]
+            if name.startswith("._") or name.startswith("~$"):
+                continue
+            ext = Path(name).suffix.lower()
+            if ext not in _INNER_EXTENSIONS:
+                continue
+            if extracted_count >= _MAX_ZIP_FILES:
+                result.warnings.append(
+                    f"{zip_label}: archive has > {_MAX_ZIP_FILES} supported files; remaining entries skipped."
+                )
+                break
+            if total_bytes + info.file_size > _MAX_ZIP_BYTES:
+                result.warnings.append(
+                    f"{zip_label}: skipped '{info.filename}' (exceeds 200 MB uncompressed safety cap)."
+                )
+                continue
+            dest = tmp_dir / f"{extracted_count:04d}_{name}"
+            with zf.open(info) as src, dest.open("wb") as dst:
+                data = src.read(_MAX_ZIP_BYTES - total_bytes + 1)
+                if len(data) > _MAX_ZIP_BYTES - total_bytes:
+                    result.warnings.append(
+                        f"{zip_label}: skipped '{info.filename}' (exceeds 200 MB uncompressed safety cap)."
+                    )
+                    continue
+                dst.write(data)
+                total_bytes += len(data)
+            extracted_count += 1
+            inner_label = f"{zip_label}/{info.filename}"
+            try:
+                sheets = read_file(dest, inner_label, max_rows=max_rows, warnings=result.warnings)
+            except Exception as exc:  # noqa: BLE001
+                result.warnings.append(f"{inner_label}: could not be read ({type(exc).__name__}: {exc})")
+                continue
+            result.files.append(inner_label)
+            result.sheets.extend(sheets)
 
 
 def load_sources(path: str | Path, max_rows: int | None = MAX_SHEET_ROWS) -> LoadResult:
@@ -1007,6 +1272,12 @@ def load_sources(path: str | Path, max_rows: int | None = MAX_SHEET_ROWS) -> Loa
     result = LoadResult(root=root)
     for f in discover_files(p):
         label = f.relative_to(root).as_posix() if p.is_dir() else f.name
+        if f.suffix.lower() == ".zip":
+            try:
+                _load_zip(f, label, max_rows=max_rows, result=result)
+            except Exception as exc:  # noqa: BLE001
+                result.warnings.append(f"{label}: could not open archive ({type(exc).__name__}: {exc})")
+            continue
         try:
             sheets = read_file(f, label, max_rows=max_rows, warnings=result.warnings)
         except Exception as exc:  # noqa: BLE001 - never crash on a bad file

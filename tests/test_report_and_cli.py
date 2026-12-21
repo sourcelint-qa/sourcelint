@@ -27,6 +27,7 @@ def test_rules_registry_complete() -> None:
         "SL-STAT-004",
         "SL-STAT-005",
         "SL-STAT-006",
+        "SL-STAT-007",
         "SL-EXCEL-001",
         "SL-EXCEL-002",
         "SL-PRESET-001",

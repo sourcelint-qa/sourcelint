@@ -3,7 +3,7 @@
   "name": "io.github.sourcelint-qa/sourcelint",
   "title": "SourceLint",
   "description": "Offline QA for manuscript Source Data (Excel/CSV): duplicates, GRIM/SPRITE, seeded random numbers.",
-  "websiteUrl": "https://github.com/sourcelint-qa/sourcelint",
+  "websiteUrl": "https://sourcelint.com",
   "repository": {
     "url": "https://github.com/sourcelint-qa/sourcelint",
     "source": "github"

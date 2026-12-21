@@ -35,7 +35,7 @@ pip install "sourcelint[xls]"
 pip install "sourcelint @ git+https://github.com/sourcelint-qa/sourcelint.git"
 ```
 
-No Python? The static site in [`site/`](https://github.com/sourcelint-qa/sourcelint/tree/main/site) includes an in-browser scanner (`scan.html`) that runs the same engine locally via WebAssembly once the site is served.
+No Python? Use the **[in-browser scanner at sourcelint.com](https://sourcelint.com/scan.html)**, which runs the exact same engine locally via WebAssembly (zero file uploads).
 
 ### Development setup
 
@@ -122,6 +122,7 @@ See [docs/rules.md](https://github.com/sourcelint-qa/sourcelint/blob/main/docs/r
 | `SL-STAT-004` | `INFO` | `detectors/stats.py` | Low-severity informational note for extreme terminal-digit chi-square distributions (`N >= 50`). |
 | `SL-STAT-005` | `WARN` / `INFO` | `detectors/stats.py` | **GRIMMER:** SD/SEM granularity & parity consistency check for integer-scale summary tables. |
 | `SL-STAT-006` | `HIGH` / `INFO` | `detectors/stats.py` | **SPRITE & Summary Bounds:** continuous `[Min, Max]` variance-bounds impossibility and exact integer SPRITE feasibility checks. |
+| `SL-STAT-007` | `HIGH` / `WARN` | `detectors/stats.py` | **Statcheck p-Value Recomputation:** recomputes exact p-values from reported `t`/`F`/`chi2`/`z` statistics and `df`, flagging decision-changing mismatches as `HIGH`. |
 | `SL-EXCEL-001` | `HIGH` | `detectors/excel.py` | **Mixed Formula & Hardcoded Values:** `.xlsx`/`.xlsm` columns or rows where most numeric cells use formulas but one or more cells are hardcoded. |
 | `SL-EXCEL-002` | `WARN` / `INFO` | `detectors/excel.py` | **Hidden Numeric Data:** hidden worksheets, rows, or columns in `.xlsx`/`.xlsm` workbooks containing numeric data (elevated to `HIGH` under `--preset`). |
 | `SL-PRESET-001` | `WARN` / `INFO` | `presets.py` | **Journal Tab & Header Readiness** (`--preset`): flags default tab names (`Sheet1`) and unlabeled numeric columns. |
@@ -172,7 +173,9 @@ SourceLint/
 
 ## Performance Benchmark & Roadmap
 
-### Performance (v0.5.0)
+### Performance & Benchmark
+
+See [docs/benchmark.md](https://github.com/sourcelint-qa/sourcelint/blob/main/docs/benchmark.md) (reproducible via `python scripts/run_benchmark.py`) for full recall, 0% clean-control false-positive rate, and speed numbers across `.xlsx`, `.csv`, `.pzfx` (GraphPad Prism), `.ods`, and `.zip`.
 
 - **Typical manuscript Source Data package** (5–20 sheets, 20–100 numeric columns): **1–3 seconds** on a standard laptop CPU (streaming `read_only=True` `.xlsx` parsing with automatic blank-tail trimming and 50,000-row sheet cap).
 - **PRNG scanning** uses an O(1) bucketed ordinal-pattern (Lehmer-code) index across 12 NumPy/Python/MATLAB/R/Java generator families × 10,000 draws per seed, plus a second-difference (`diff2`) index for additive PRNG noise (`SL-PRNG-003`).

@@ -9,7 +9,7 @@ version: 0.6.0
 date-released: 2026-12-20
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/sourcelint-qa/sourcelint"
-url: "https://pypi.org/project/sourcelint/"
+url: "https://sourcelint.com"
 abstract: >-
   SourceLint is an open-source, fully offline Python tool that checks Excel and CSV
   Source Data for data-integrity anomalies before journal submission, including

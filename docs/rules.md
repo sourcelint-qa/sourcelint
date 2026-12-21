@@ -79,6 +79,11 @@ All rules run **100% offline** with deterministic algorithms and zero LLM depend
 - **Common benign false positives:** Continuous-bounds failures have essentially zero false positives unless `Min`/`Max` represent trimmed quantiles (e.g., IQR/P5-P95) rather than true extremes; integer SPRITE flags require the scale bounds passed via CLI to match the actual questionnaire/count scale.
 - **Why it matters:** Catches transposed SD vs. SEM columns, copy-paste row shifts between `Mean`/`SD` and `Min`/`Max`, and impossible summary-only tables.
 
+### `SL-STAT-007` — Recomputed p-Value Mismatch (`HIGH` / `WARN`)
+- **Trigger logic:** Statcheck-style exact recomputation for statistical results tables containing a test statistic (`t`, `F`, `chi2`/`χ2`, or `z`), degrees of freedom (`df`, `df1`/`df2`, or `"df1, df2"` text), and an unadjusted p-value (`p`, `p-value`, or inequality string like `< 0.001`; adjusted columns such as `padj`/`FDR`/`q-value` are excluded). Accounts for rounding of both the test statistic and p-value, and accepts both two-tailed and one-tailed values for `t`/`z`. Discrepancies that cross the `p = 0.05` significance boundary are elevated to `HIGH`; smaller inconsistencies emit `WARN`.
+- **Common benign false positives:** Multiple-testing-adjusted p-values placed in a column labeled simply `p`, or non-parametric/permutation p-values paired with parametric test statistics.
+- **Why it matters:** Catches transcription typos, wrong degrees of freedom, and decision-changing p-value errors in summary tables before peer review.
+
 ---
 
 ## Excel Workbook Structure
